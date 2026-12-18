@@ -5,7 +5,7 @@ import { useBrowserBackClose } from "../hooks/useBrowserBackClose";
 import { Icon } from "./Icon";
 import { Badge, BarChart, Card, Empty, InfoBox, StatBox } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { calcPurchaseHabitStats, fmt, fmtN, getDisplayFactor, getDisplayUnit } from "../utils";
+import { calcPurchaseHabitStats, fmt, fmtN, getDisplayFactor, getDisplayUnit, matchesSearch } from "../utils";
 import type { Item, Purchase } from "../types";
 
 type SortBy = "spent" | "frequency" | "monthly" | "recent" | "alpha";
@@ -47,7 +47,7 @@ export function PurchaseHabitsSection() {
   const habits = useMemo(() => items
     .map(item => ({ item, stats: calcPurchaseHabitStats(item.id, item, purchases, dateFrom || undefined, dateTo || undefined) }))
     .filter((entry): entry is { item: Item; stats: NonNullable<typeof entry.stats> } => entry.stats !== null)
-    .filter(({ item }) => item.name.toLowerCase().includes(search.trim().toLowerCase()))
+    .filter(({ item }) => matchesSearch(search, item.name, item.category))
     .filter(({ item }) => !category || item.category === category)
     .sort((a, b) => {
       if (sortBy === "alpha") return a.item.name.localeCompare(b.item.name);

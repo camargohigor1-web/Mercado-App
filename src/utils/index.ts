@@ -103,15 +103,74 @@ export function uid(): string {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
+export function safeNum(n: unknown, fallback = 0): number {
+  const v = typeof n === "number" ? n : Number(n);
+  return Number.isFinite(v) ? v : fallback;
+}
+
 export function fmt(n: number): string {
-  return Number(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+  return safeNum(n).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 }
 
 export function fmtN(n: number, d = 2): string {
-  return Number(n).toLocaleString("pt-BR", {
+  return safeNum(n).toLocaleString("pt-BR", {
     minimumFractionDigits: d,
     maximumFractionDigits: d,
   });
+}
+
+// Busca sem acento/caixa, única para todas as telas.
+export function normalizeSearchText(value: string): string {
+  return (value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("pt-BR");
+}
+export function matchesSearch(query: string, ...values: (string | undefined | null)[]): boolean {
+  const q = normalizeSearchText(query);
+  if (!q) return true;
+  return values.some(v => normalizeSearchText(v || "").includes(q));
+}
+
+// Tamanho de embalagem legível: 0,07 kg -> "70 g"; 0,85 L -> "850 mL".
+export function fmtPkgSize(size: number | undefined, unit: string | undefined): string {
+  const v = safeNum(size);
+  const u = unit || "un";
+  if (v > 0 && v < 1 && (u === "kg" || u === "L")) {
+    return `${fmtN(v * 1000, 0)} ${u === "kg" ? "g" : "mL"}`;
+  }
+  const txt = fmtN(v, 3).replace(/,?0+$/, "");
+  return `${txt === "-0" ? "0" : txt} ${u}`;
+}
+
+// Produtos duplicados ou muito parecidos (acento/caixa/espaços ignorados).
+export function findSimilarItems(name: string, items: Item[], excludeId?: string): Item[] {
+  const target = normalizeSearchText(name).replace(/\s+/g, " ");
+  if (target.length < 3) return [];
+  return items.filter(i => i.id !== excludeId).filter(i => {
+    const n = normalizeSearchText(i.name).replace(/\s+/g, " ");
+    return n === target || n.includes(target) || target.includes(n);
+  }).slice(0, 5);
+}
+
+// Quantidade efetiva de uma linha antiga, mesmo se o tipo do produto mudou
+// depois da compra (defensivo: nunca NaN/0 por campo ausente).
+export function effectiveLineQty(line: { numPkgs: number; pkgQty?: number; totalQty?: number }, item: Item): number {
+  const numPkgs = safeNum(line.numPkgs);
+  if (item.type === "bulk") {
+    const total = safeNum(line.totalQty);
+    if (total > 0) return total;
+    const pkg = safeNum(line.pkgQty);
+    if (pkg > 0 && numPkgs > 0) return numPkgs * pkg;
+    // Linha antiga de embalagem fixa: pkgSize era a qtd. por emb.
+    if (item.pkgSize && item.pkgSize > 0 && numPkgs > 0) return numPkgs * item.pkgSize;
+    return numPkgs;
+  }
+  return numPkgs;
+}
+export function effectivePkgQty(line: { pkgQty?: number; totalQty?: number; numPkgs: number }, item: Item): number {
+  const pkg = safeNum(line.pkgQty);
+  if (pkg > 0) return pkg;
+  const total = safeNum(line.totalQty);
+  if (total > 0 && safeNum(line.numPkgs) > 0) return total / line.numPkgs;
+  return safeNum(item.pkgSize, 1) || 1;
 }
 
 // ─── Unit Scale System ────────────────────────────────────────────────────────
@@ -196,7 +255,7 @@ export function calcAvgMonthlyFromTimeline(
   purchases.forEach((p) => {
     p.lines.forEach((l) => {
       if (l.itemId !== itemId) return;
-      const qty = item.type === "bulk" ? (l.totalQty ?? 0) : l.numPkgs;
+      const qty = effectiveLineQty(l, item);
       if (qty > 0) {
         events.push({ date: p.date, order: 0, type: "purchase", qty });
       }
@@ -270,7 +329,7 @@ function calcAvgMonthlyFallback(
   purchases.forEach((p) => {
     p.lines.forEach((l) => {
       if (l.itemId !== itemId) return;
-      const qty = item.type === "bulk" ? (l.totalQty ?? 0) : l.numPkgs;
+      const qty = effectiveLineQty(l, item);
       const k = p.date.slice(0, 7);
       byMonth[k] = (byMonth[k] || 0) + qty;
     });
@@ -298,13 +357,13 @@ export function calcStats(
       if (l.itemId !== itemId) return;
       if (item.type === "bulk") {
         entries.push({
-          qty: l.totalQty,
+          qty: effectiveLineQty(l, item),
           pricePerUnit: l.pricePerUnit,
           date: p.date,
           market: p.marketId,
           numPkgs: l.numPkgs,
           pkgQty: l.pkgQty,
-          totalQty: l.totalQty,
+          totalQty: effectiveLineQty(l, item),
           discountTotal: l.discountTotal,
           discountPerPkg: l.discountPerPkg,
           pricePerPkg: l.pricePerPkg,
@@ -314,10 +373,10 @@ export function calcStats(
         });
       } else {
         const effectivePricePerPkg = l.pricePerPkgAfterDiscount ?? l.pricePerPkg;
-        const effectivePkgQty = l.pkgQty || item.pkgSize || 1;
+        const effPkgQty = effectivePkgQty(l, item);
         const effectivePricePerInternal =
           l.discountTotal > 0 || l.pkgQty
-            ? effectivePricePerPkg / effectivePkgQty
+            ? effectivePricePerPkg / effPkgQty
             : l.pricePerInternal;
         entries.push({
           qty: l.numPkgs,
@@ -347,7 +406,7 @@ export function calcStats(
 
   // Preços (igual à lógica original)
   if (item.type === "bulk") {
-    const prices = entries.map((e: any) => e.pricePerUnit);
+    const prices = entries.map((e: any) => safeNum(e.pricePerUnit)).filter((v:number)=>v>0);
     if (!prices.length) return null;
     return {
       avgMonthly,
@@ -358,7 +417,7 @@ export function calcStats(
       lastPrice: prices[prices.length - 1],
     };
   } else {
-    const pkgPrices = entries.map((e: any) => e.pricePerPkg);
+    const pkgPrices = entries.map((e: any) => safeNum(e.pricePerPkg)).filter((v:number)=>v>0);
     const intPrices = entries.map((e: any) => e.pricePerInternal).filter(Boolean);
     if (!pkgPrices.length) return null;
     return {
@@ -439,7 +498,7 @@ export function calcPriceByMarket(
       const mktName = markets.find((m) => m.id === p.marketId)?.name || "?";
       if (!byMarket[mktName]) byMarket[mktName] = [];
       if (item.type === "bulk") {
-        byMarket[mktName].push(l.pricePerUnit || 0);
+        byMarket[mktName].push(safeNum(l.pricePerUnit) || (effectivePkgQty(l,item)>0 ? safeNum(l.pricePerPkgAfterDiscount ?? l.pricePerPkg)/effectivePkgQty(l,item) : 0));
       } else {
         byMarket[mktName].push(l.pricePerPkgAfterDiscount ?? l.pricePerPkg);
       }
@@ -526,7 +585,7 @@ export function calcPurchaseHabitStats(
     let purchaseSpent = 0;
 
     lines.forEach(line => {
-      const qty = item.type === "bulk" ? (line.totalQty ?? 0) : line.numPkgs;
+      const qty = effectiveLineQty(line, item);
       purchaseQty += qty;
       purchaseInternalQty += item.type === "packaged" ? qty * (line.pkgQty || item.pkgSize || 1) : qty;
       purchaseSpent += line.total || 0;

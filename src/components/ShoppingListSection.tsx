@@ -8,10 +8,9 @@ import { Btn, Inp, Modal, Card, Badge, Empty, InfoBox, ConfirmModal, LineChart }
 import { PriceCompareModal } from "./PriceCompareModal";
 import { PriceHistorySummary } from "./PriceHistorySummary";
 import type { LineChartPoint } from "./ui";
-import { uid, fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats } from "../utils";
+import { uid, fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats, matchesSearch, normalizeSearchText, fmtPkgSize } from "../utils";
 import type { Item, ShoppingListItem, SavedShoppingList, PurchaseLine, ComparisonOption } from "../types";
 
-const normalizeText = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
 
 interface ShoppingListSectionProps {
   onConvertToPurchase: (lines: PurchaseLine[]) => void;
@@ -124,7 +123,7 @@ const MarketItemCard = memo(function MarketItemCard({
                 <span className="text-[11px] text-blue-400 font-semibold">
                   {fmt(lastPrice)}/{item.type === "bulk" ? du : "emb"}
                 </span>
-                {item.type === "packaged" && item.pkgSize && <span className="text-[10px] text-slate-500">{fmtN(item.pkgSize, 3).replace(/,?0+$/, "")} {item.pkgUnit || "un"}/emb.</span>}
+                {item.type === "packaged" && item.pkgSize && <span className="text-[10px] text-slate-500">{fmtPkgSize(item.pkgSize, item.pkgUnit)}/emb.</span>}
                 {priceVsAvg !== null && Math.abs(priceVsAvg) > 2 && (
                   <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
                     priceVsAvg > 0
@@ -476,9 +475,9 @@ export function ShoppingListSection({
 
   // Plan: search + filter among items NOT in list
   const planFiltered = useMemo(() => {
-    const q = planSearch.toLowerCase();
+    const q = planSearch;
     return availableItems
-      .filter((i) => !q || i.name.toLowerCase().includes(q) || (i.category || "").toLowerCase().includes(q))
+      .filter((i) => matchesSearch(q, i.name, i.category))
       .filter((i) => !filterCatPlan || (i.category || "Sem categoria") === filterCatPlan);
   }, [availableItems, planSearch, filterCatPlan]);
 
@@ -504,10 +503,10 @@ export function ShoppingListSection({
     [listFull]
   );
   const filteredInList = useMemo(() => {
-    const q = inListSearch.toLowerCase();
+    const q = inListSearch;
     const filtered = listFull.filter((entry) => {
       const item = entry.item!;
-      const matchSearch = !q || item.name.toLowerCase().includes(q) || (item.category || "").toLowerCase().includes(q);
+      const matchSearch = matchesSearch(q, item.name, item.category);
       const matchCat = !filterCatInList || (item.category || "Sem categoria") === filterCatInList;
       return matchSearch && matchCat;
     });
@@ -536,9 +535,9 @@ export function ShoppingListSection({
 
   // Market filtered + grouped
   const marketFiltered = useMemo(() => {
-    const q = marketSearch.toLowerCase();
+    const q = marketSearch;
     const filtered = listFull.filter((l) => {
-      const matchSearch = !q || l.item!.name.toLowerCase().includes(q) || (l.item!.category || "").toLowerCase().includes(q);
+      const matchSearch = matchesSearch(q, l.item!.name, l.item!.category);
       const matchCat = !filterCatMarket || (l.item!.category || "Sem categoria") === filterCatMarket;
       return matchSearch && matchCat;
     });
@@ -568,9 +567,9 @@ export function ShoppingListSection({
   }, [pendingList, marketSort]);
 
   const quickAddFiltered = useMemo(() => {
-    const q = quickSearch.toLowerCase();
+    const q = quickSearch;
     return availableItems
-      .filter((i) => !q || i.name.toLowerCase().includes(q) || (i.category || "").toLowerCase().includes(q))
+      .filter((i) => matchesSearch(q, i.name, i.category))
       .slice(0, 15);
   }, [availableItems, quickSearch]);
 
@@ -622,7 +621,7 @@ export function ShoppingListSection({
   // ── Save list ──────────────────────────────────────────────────────────────
   function attemptSave() {
     if (!saveName.trim() || activeList.length === 0) return;
-    const existing = savedLists.find((l) => l.name.toLowerCase() === saveName.trim().toLowerCase());
+    const existing = savedLists.find((l) => normalizeSearchText(l.name) === normalizeSearchText(saveName));
     if (existing) { setDupModal({ name: saveName.trim(), existingId: existing.id }); setSaveModal(false); }
     else commitSaveAsNew();
   }
@@ -775,9 +774,9 @@ export function ShoppingListSection({
   // ══════════════════════════════════════════════════════════════════════════
   // RENDER
   // ══════════════════════════════════════════════════════════════════════════
-  const q = normalizeText(marketSearch.trim());
-  const matchedList = listFull.filter(({ item }) => !q || normalizeText(item!.name).includes(q) || normalizeText(item!.category || "").includes(q));
-  const matchedAvailable = availableItems.filter(item => !q || normalizeText(item.name).includes(q) || normalizeText(item.category || "").includes(q));
+  const q = normalizeSearchText(marketSearch.trim());
+  const matchedList = listFull.filter(({ item }) => !q || normalizeSearchText(item!.name).includes(q) || normalizeSearchText(item!.category || "").includes(q));
+  const matchedAvailable = availableItems.filter(item => !q || normalizeSearchText(item.name).includes(q) || normalizeSearchText(item.category || "").includes(q));
   const orderedList = [...matchedList].sort((a, b) => Number(!!a.done) - Number(!!b.done) || (a.item!.category || "Sem categoria").localeCompare(b.item!.category || "Sem categoria") || a.item!.name.localeCompare(b.item!.name));
   const listGroups: Record<string, typeof orderedList> = {};
   orderedList.forEach(entry => { const cat = entry.item!.category || "Sem categoria"; (listGroups[cat] ||= []).push(entry); });

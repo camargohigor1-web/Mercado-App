@@ -4,7 +4,7 @@ import { ThemeCtx } from "../hooks/useTheme";
 import { useBrowserBackClose } from "../hooks/useBrowserBackClose";
 import { Icon } from "./Icon";
 import type { Item, Market } from "../types";
-import { getScaleOptions } from "../utils";
+import { getScaleOptions, normalizeSearchText, matchesSearch, fmtPkgSize } from "../utils";
 
 // ─── Btn ──────────────────────────────────────────────────────────────────────
 interface BtnProps {
@@ -80,7 +80,6 @@ export function Sel({ label, value, onChange, options, placeholder, className = 
 }
 
 // ─── ProductSearch ────────────────────────────────────────────────────────────
-const normalizeSearchText = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
 interface ProductSearchProps {
   label?: string; value: string; onChange: (v: string) => void;
   items: Item[]; required?: boolean; onCreateMissing?: (query: string) => void;
@@ -153,7 +152,7 @@ export function ProductSearch({ label, value, onChange, items, required, onCreat
       {selectedItem && !open ? (
         <button type="button" className={`${isDark ? "bg-slate-900 border-teal-500 text-slate-100" : "bg-white border-teal-500 text-slate-900"} border rounded-xl px-3 py-2.5 text-sm flex items-center justify-between cursor-pointer text-left focus:outline-none focus:ring-1 focus:ring-teal-500/40`}
           onClick={() => { setOpen(true); setQuery(""); }}>
-          <span>{selectedItem.name} <span className="text-slate-500 text-xs">({selectedItem.type === "bulk" ? selectedItem.displayUnit || selectedItem.unit : `${selectedItem.pkgSize}${selectedItem.pkgUnit}/emb`})</span></span>
+          <span>{selectedItem.name} <span className="text-slate-500 text-xs">({selectedItem.type === "bulk" ? selectedItem.displayUnit || selectedItem.unit : `${fmtPkgSize(selectedItem.pkgSize, selectedItem.pkgUnit)}/emb`})</span></span>
           <span className="text-slate-500 text-xs">trocar</span>
         </button>
       ) : (
@@ -184,11 +183,11 @@ export function ProductSearch({ label, value, onChange, items, required, onCreat
                   </div>
                   <div className="min-w-0">
                     <p className={`${isDark ? "text-slate-100" : "text-slate-900"} text-sm font-medium truncate`}>{item.name}</p>
-                    <p className="text-slate-500 text-[10px]">{item.category} · {item.type === "bulk" ? item.displayUnit || item.unit : `${item.pkgSize}${item.pkgUnit}/emb`}</p>
+                    <p className="text-slate-500 text-[10px]">{item.category} · {item.type === "bulk" ? item.displayUnit || item.unit : `${fmtPkgSize(item.pkgSize, item.pkgUnit)}/emb`}</p>
                   </div>
                 </button>
               ))}
-              {onCreateMissing && cleanQuery && !filtered.some(item => item.name.toLowerCase() === cleanQuery.toLowerCase()) && (
+              {onCreateMissing && cleanQuery && !filtered.some(item => normalizeSearchText(item.name) === normalizeSearchText(cleanQuery)) && (
                 <button ref={el => { optionRefs.current[filtered.length] = el; }} onKeyDown={handleOptionKeyDown} onMouseDown={e => { e.preventDefault(); createMissing(); }} onClick={createMissing}
                   className={`w-full px-3 py-3 flex items-center gap-2.5 text-left transition-colors ${activeIndex === filtered.length ? (isDark ? "bg-slate-800" : "bg-teal-50") : ""} ${isDark ? "hover:bg-slate-800 text-teal-400" : "hover:bg-teal-50 text-teal-700"}`}>
                   <span className="w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 bg-teal-500/20"><Icon name="plus" size={12} /></span>
@@ -225,10 +224,7 @@ export function MarketSearch({ label, value, onChange, markets, required }: Mark
     return () => document.removeEventListener("mousedown", handle);
   }, []);
 
-  const filtered = markets.filter(m =>
-    m.name.toLowerCase().includes(query.toLowerCase()) ||
-    (m.description || "").toLowerCase().includes(query.toLowerCase())
-  ).slice(0, 20);
+  const filtered = markets.filter(m => matchesSearch(query, m.name, m.description)).slice(0, 20);
 
   function select(market: Market) { onChange(market.id); setQuery(""); setOpen(false); setActiveIndex(0); }
   function moveActive(delta: number) {

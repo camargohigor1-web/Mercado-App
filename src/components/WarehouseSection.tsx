@@ -5,7 +5,7 @@ import { useBrowserBackClose } from "../hooks/useBrowserBackClose";
 import { Icon } from "./Icon";
 import { Btn, Inp, Modal, Card, Badge, Empty, InfoBox, StatBox, ConfirmModal } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { uid, fmt, fmtN, getDisplayFactor, getWarehouseUnit, calcStats, getLowStockItems } from "../utils";
+import { uid, fmt, fmtN, getDisplayFactor, getWarehouseUnit, calcStats, getLowStockItems, matchesSearch } from "../utils";
 import type { Market } from "../types";
 
 interface WarehouseSectionProps {
@@ -64,7 +64,7 @@ export function WarehouseSection({ onGoToNewPurchase, onSelectionChange }: Wareh
       const isLow      = daysLeft !== null && daysLeft < threshold && item.alertDays !== 0;
       return { item, w, stats, stock, avgMonthly, daysLeft, isLow };
     })
-    .filter(({ item }) => item.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(({ item }) => matchesSearch(search, item.name, item.category))
     .filter(({ item }) => !filterCat || item.category === filterCat);
 
   const sortedItems = [...warehouseItems].sort((a, b) => {
@@ -80,7 +80,7 @@ export function WarehouseSection({ onGoToNewPurchase, onSelectionChange }: Wareh
 
   const allLowStockItems = getLowStockItems(items, purchases, warehouse);
   const lowStockItems    = allLowStockItems
-    .filter(({ item }) => item.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(({ item }) => matchesSearch(search, item.name, item.category))
     .filter(({ item }) => !filterCat || item.category === filterCat);
 
   const grouped: Record<string, typeof sortedItems> = {};

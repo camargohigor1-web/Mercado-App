@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { Empty, StatBox, BarChart, LineChart } from "./ui";
 import type { LineChartPoint } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { fmt, fmtN, calcStats, calcPurchaseHabitStats, getDisplayFactor, getDisplayUnit } from "../utils";
+import { fmt, fmtN, calcStats, calcPurchaseHabitStats, getDisplayFactor, getDisplayUnit, matchesSearch } from "../utils";
 import { MarketComparison } from "./MarketComparison";
 
 interface ReportsSectionProps {
@@ -194,10 +194,7 @@ export function ReportsSection({ initialMonth, viewState, onViewStateChange, onG
       priceEvolution,
     }];
   }).sort((a, b) => b.spent - a.spent);
-  const productSearchQuery = productSearch.trim().toLowerCase();
-  const filteredProductPriceDetails = productSearchQuery
-    ? productPriceDetails.filter(pd => pd.item.name.toLowerCase().includes(productSearchQuery))
-    : productPriceDetails;
+  const filteredProductPriceDetails = productPriceDetails.filter(pd => matchesSearch(productSearch, pd.item.name, pd.item.category));
 
   const recentCategoryEntries = [...categoryEntries].sort((a, b) => b.purchase.date.localeCompare(a.purchase.date)).slice(0, 10);
   const categoryAvgPerProduct = categoryProductIds.size > 0 ? categoryTotalSpent / categoryProductIds.size : 0;

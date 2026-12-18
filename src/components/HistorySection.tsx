@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { Card, Badge, Empty, StatBox, BarChart, LineChart } from "./ui";
 import type { LineChartPoint } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats } from "../utils";
+import { fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats, matchesSearch } from "../utils";
 import type { Item, ItemStats, Purchase } from "../types";
 
 interface HistorySectionProps {
@@ -125,7 +125,7 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
   const withStats = items
     .map(item => ({ item, stats: calcStats(item.id, items, purchasesInRange, []) }))
     .filter(({ stats }) => stats !== null)
-    .filter(({ item }) => item.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(({ item }) => matchesSearch(search, item.name, item.category))
     .filter(({ item }) => !filterCat || item.category === filterCat);
 
   const lastPurchaseDateByItem: Record<string, string> = {};
@@ -139,20 +139,8 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
 
   const sortedPurchases = [...purchasesInRange].sort((a, b) => b.date.localeCompare(a.date));
   const filteredPurchases = sortedPurchases.filter(p => {
-    const query = search.toLowerCase();
-    const mktName = getMkt(p.marketId).toLowerCase();
-    const productNames = p.lines
-      .map(l => getItem(l.itemId)?.name || "")
-      .join(" ")
-      .toLowerCase();
-    const brands = p.lines.map(l => l.brand || "").join(" ").toLowerCase();
-    return (
-      mktName.includes(query) ||
-      p.date.includes(query) ||
-      (p.note || "").toLowerCase().includes(query) ||
-      productNames.includes(query) ||
-      brands.includes(query)
-    );
+    return matchesSearch(search, getMkt(p.marketId), p.date, p.note,
+      ...p.lines.flatMap(l => [getItem(l.itemId)?.name, l.brand]));
   });
 
   const groupedByDate: Record<string, Purchase[]> = {};

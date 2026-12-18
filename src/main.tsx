@@ -9,3 +9,10 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     <AppWithAuth />
   </React.StrictMode>,
 );
+
+// Offline: registra o service worker (só em produção).
+if (import.meta.env.PROD && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/sw.js").catch(() => { /* offline é bônus, não quebra o app */ });
+  });
+}

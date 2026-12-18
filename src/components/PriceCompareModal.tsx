@@ -4,12 +4,11 @@ import { Icon } from "./Icon";
 import { Modal, Card, Badge, Btn, Inp, Sel, InfoBox, LineChart } from "./ui";
 import { MoneyInp } from "./MoneyInput";
 import { PriceHistorySummary } from "./PriceHistorySummary";
-import { fmt, fmtN, getDisplayUnit, calcStats, getDisplayFactor } from "../utils";
+import { fmt, fmtN, getDisplayUnit, calcStats, getDisplayFactor, normalizeSearchText } from "../utils";
 import type { ComparisonOption } from "../types";
 import { useAppContext } from "../context/AppContext";
 import type { Item } from "../types";
 
-const normalizeText = (value: string) => value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR");
 
 const GENERIC_UNITS = [
   { value: "un", label: "Unidades (un)" },
@@ -100,9 +99,9 @@ export function PriceCompareModal({ items, initialItem = null, onClose, embedded
     return options.map(o => ({ ...o, ppu: o.priceNum / o.sizeNum })).reduce((a, b) => (b.ppu < a.ppu ? b : a));
   }, [options]);
 
-  const normalizedSearch = normalizeText(itemSearch.trim());
+  const normalizedSearch = normalizeSearchText(itemSearch.trim());
   const searchResults = normalizedSearch
-    ? items.filter(i => normalizeText(i.name).includes(normalizedSearch)).slice(0, 6)
+    ? items.filter(i => normalizeSearchText(i.name).includes(normalizedSearch)).slice(0, 6)
     : [];
 
   const itemHistory = selectedItem ? purchases.flatMap(p => p.lines

@@ -7,7 +7,7 @@ import { Btn, Inp, Sel, Modal, Card, Empty, InfoBox, ConfirmModal, ProductSearch
 import { MoneyInp } from "./MoneyInput";
 import { PriceHistorySummary } from "./PriceHistorySummary";
 import { CategoryPills } from "./ShoppingListSection";
-import { uid, fmt, fmtN, getDisplayFactor, getDisplayUnit, getScaleOptions, calcStats, BULK_UNITS, PKG_UNITS } from "../utils";
+import { uid, fmt, fmtN, getDisplayFactor, getDisplayUnit, getScaleOptions, calcStats, BULK_UNITS, PKG_UNITS, normalizeSearchText, fmtPkgSize, findSimilarItems, safeNum } from "../utils";
 import type { Item, Market, Purchase, PurchaseLine } from "../types";
 
 interface ImportedItem extends Omit<Item, "type"> {
@@ -43,13 +43,30 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
   const [detailSort, setDetailSort] = useState<"registered" | "alphabetical" | "category">("registered");
   const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const [form, setForm] = useState<{ marketId: string; date: string; note: string; lines: PurchaseLine[] }>({
-    marketId: markets[0]?.id || "",
-    date: new Date().toISOString().slice(0, 10),
-    note: "",
-    lines: initialLines || [],
+  const DRAFT_KEY = "mkt3_purchase_draft";
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [receiptTotal, setReceiptTotal] = useState("");
+  const [form, setForm] = useState<{ marketId: string; date: string; note: string; lines: PurchaseLine[] }>(() => {
+    if (!initialLines) {
+      try {
+        const raw = localStorage.getItem(DRAFT_KEY);
+        if (raw) {
+          const draft = JSON.parse(raw);
+          if (draft?.form?.lines?.length) return draft.form;
+        }
+      } catch { /* rascunho inválido é ignorado */ }
+    }
+    return {
+      marketId: markets[0]?.id || "",
+      date: new Date().toISOString().slice(0, 10),
+      note: "",
+      lines: initialLines || [],
+    };
   });
   const [lineModal, setLineModal] = useState(false);
+  const [lineError, setLineError] = useState("");
+  const [lastPurchaseHint, setLastPurchaseHint] = useState("");
+  const [dupConfirmedFor, setDupConfirmedFor] = useState("");
   const [productModal, setProductModal] = useState(false);
   const [editIdx, setEditIdx] = useState<number | null>(null);
   const [lf, setLf] = useState({ itemId: "", numPkgs: "", pkgQty: "", pricePerPkg: "", discount: "0", brand: "", note: "" });
@@ -80,6 +97,32 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
     }
   }, [initialLines]);
 
+  // Rascunho: restaura ao abrir e salva a cada mudança (só compra nova).
+  useEffect(() => {
+    if (initialLines) return;
+    try {
+      const raw = localStorage.getItem(DRAFT_KEY);
+      if (raw && JSON.parse(raw)?.form?.lines?.length) {
+        setReceiptTotal(JSON.parse(raw).receiptTotal || "");
+        setDraftRestored(true);
+        setView("new");
+      }
+    } catch { /* ignora */ }
+  }, []);
+
+  useEffect(() => {
+    if (view !== "new" || editingPurchase) return;
+    try {
+      if (form.lines.length > 0) localStorage.setItem(DRAFT_KEY, JSON.stringify({ form, receiptTotal }));
+    } catch { /* armazenamento cheio/indisponível */ }
+  }, [form, receiptTotal, view, editingPurchase]);
+
+  function clearDraft() {
+    try { localStorage.removeItem(DRAFT_KEY); } catch { /* ignora */ }
+    setDraftRestored(false);
+    setReceiptTotal("");
+  }
+
   const numPkgsRef  = useRef<HTMLInputElement>(null);
   const pkgQtyRef   = useRef<HTMLInputElement>(null);
   const priceRef    = useRef<HTMLInputElement>(null);
@@ -99,6 +142,8 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
   const getMkt  = (id: string) => markets.find(m => m.id === id)?.name || "Mercado";
 
   function openLine(idx: number | null = null) {
+    setLineError("");
+    setLastPurchaseHint("");
     if (idx !== null) {
       const l = form.lines[idx];
       const it = getItem(l.itemId);
@@ -121,11 +166,17 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
 
   function saveLine(addNext = false) {
     const it = getItem(lf.itemId);
-    if (!it || !lf.numPkgs || !lf.pricePerPkg) return;
-    if (it.type === "bulk" && !lf.pkgQty) return;
+    if (!it) { setLineError("Selecione o produto."); return; }
     const numPkgs = parseFloat(lf.numPkgs);
     const pricePerPkg = parseFloat(lf.pricePerPkg);
-    const discountTotal = Math.max(0, parseFloat(lf.discount) || 0);
+    const discountTotal = parseFloat(lf.discount) || 0;
+    if (!Number.isFinite(numPkgs) || numPkgs <= 0) { setLineError("Nº de embalagens precisa ser maior que zero."); return; }
+    if (!Number.isFinite(pricePerPkg) || pricePerPkg <= 0) { setLineError("Preço por embalagem precisa ser maior que zero."); return; }
+    if (it.type === "bulk" && !(parseFloat(lf.pkgQty) > 0)) { setLineError("Quantidade por embalagem precisa ser maior que zero."); return; }
+    if (lf.pkgQty && !(parseFloat(lf.pkgQty) > 0)) { setLineError("Quantidade por embalagem precisa ser maior que zero."); return; }
+    if (discountTotal < 0) { setLineError("Desconto não pode ser negativo."); return; }
+    if (discountTotal > numPkgs * pricePerPkg) { setLineError(`Desconto (${fmt(discountTotal)}) maior que o total do item (${fmt(numPkgs * pricePerPkg)}).`); return; }
+    setLineError("");
     const discountPerPkg = numPkgs > 0 ? discountTotal / numPkgs : 0;
     const pricePerPkgAfterDiscount = pricePerPkg - discountPerPkg;
     const total = numPkgs * pricePerPkg - discountTotal;
@@ -145,6 +196,7 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
     else setForm({ ...form, lines: [...form.lines, line] });
     if (addNext && editIdx === null) {
       setLf({ itemId: "", numPkgs: "", pkgQty: "", pricePerPkg: "", discount: "0", brand: "", note: "" });
+      setLastPurchaseHint("");
       return;
     }
     setLineModal(false);
@@ -155,9 +207,11 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
     setProductModal(true);
   }
 
+  const similarInline = findSimilarItems(productForm.name, items);
   function saveInlineProduct() {
     if (!productForm.name.trim()) return;
-    if (productForm.type === "packaged" && !productForm.pkgSize) return;
+    if (productForm.type === "packaged" && !(parseFloat(productForm.pkgSize) > 0)) return;
+    if (similarInline.length > 0 && dupConfirmedFor !== productForm.name.trim()) { setDupConfirmedFor(productForm.name.trim()); return; }
     const category = productForm.category || categories[0] || "Mercearia";
     if (category && !categories.includes(category)) setCategories([...categories, category]);
     const scaleOptions = getScaleOptions(productForm.unit);
@@ -190,10 +244,12 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
       else onPurchaseSaved?.();
     }
     setImportedEntityIds({ items: [], markets: [], categories: [] });
+    clearDraft();
     closePurchaseView();
   }
 
   function cancelPurchaseForm() {
+    clearDraft();
     if (importedEntityIds.items.length) setItems(items.filter(item => !importedEntityIds.items.includes(item.id)));
     if (importedEntityIds.markets.length) setMarkets(markets.filter(market => !importedEntityIds.markets.includes(market.id)));
     if (importedEntityIds.categories.length) setCategories(importedEntityIds.categories);
@@ -247,9 +303,7 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
     else setSelectedIds(new Set(filteredPurchases.map(p => p.id)));
   }
 
-  function normalizeName(value: string) {
-    return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLocaleLowerCase("pt-BR");
-  }
+  const normalizeName = normalizeSearchText;
 
   function applyQuickPeriod(id: typeof quickPeriod) {
     setQuickPeriod(id);
@@ -585,6 +639,26 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
 
         <Inp label="Observação (opcional)" value={form.note} onChange={v => setForm({ ...form, note: v })} placeholder="Ex: Compra de fim de mês..." />
 
+        {draftRestored && !editingPurchase && (
+          <div className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-xl text-xs bg-blue-500/10 text-blue-400">
+            <span>Rascunho restaurado automaticamente.</span>
+            <button onClick={() => { clearDraft(); setForm({ marketId: markets[0]?.id || "", date: new Date().toISOString().slice(0, 10), note: "", lines: [] }); }} className="font-bold underline">Descartar</button>
+          </div>
+        )}
+
+        <div className={`${isDark ? "bg-slate-900 border-slate-800" : "bg-slate-50 border-slate-200"} border rounded-2xl p-4 space-y-2`}>
+          <MoneyInp label="Total da nota (opcional, para conferir)" value={receiptTotal} onChange={setReceiptTotal} placeholder="0,00" />
+          {receiptTotal && safeNum(receiptTotal) > 0 && (() => {
+            const diff = safeNum(receiptTotal) - total;
+            const ok = Math.abs(diff) < 0.005;
+            return <p className={`text-xs font-semibold ${ok ? "text-teal-400" : "text-amber-400"}`}>
+              {ok ? "Bateu com a nota ✓" : diff > 0
+                ? `Faltam ${fmt(diff)} para bater com a nota (itens pulados ou não lançados).`
+                : `Itens lançados passam a nota em ${fmt(-diff)}.`}
+            </p>;
+          })()}
+        </div>
+
         <div>
           <div className="flex items-center justify-between mb-2">
             <p className="text-[10px] font-black text-slate-500 uppercase tracking-widest">Revisão dos itens</p>
@@ -638,7 +712,7 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
             <span className="text-teal-400 font-black whitespace-nowrap">Total {fmt(total)}</span>
           </div>
           <div className="flex gap-3">
-            <Btn onClick={() => { setEditingPurchase(null); closePurchaseView(); }} variant="secondary" className="flex-1">Cancelar</Btn>
+            <Btn onClick={cancelPurchaseForm} variant="secondary" className="flex-1">Cancelar</Btn>
             <Btn onClick={savePurchase} disabled={form.lines.length === 0 || !form.date || !form.marketId} className="flex-1">
               {editingPurchase ? "Atualizar" : "Salvar compra"}
             </Btn>
@@ -658,14 +732,27 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
             <div className="space-y-3">
               <ProductSearch
                 label="Produto" value={lf.itemId}
-                onChange={v => setLf({ ...lf, itemId: v, numPkgs: "", pkgQty: "", pricePerPkg: "", discount: "0" })}
+                onChange={v => {
+                  const last = [...purchases].sort((a, b) => b.date.localeCompare(a.date))
+                    .flatMap(p => p.lines.filter(l => l.itemId === v).map(l => ({ p, l })))[0];
+                  setLastPurchaseHint(last ? `Última compra: ${new Date(last.p.date + "T12:00:00").toLocaleDateString("pt-BR")} · ${fmt(last.l.pricePerPkg)}/emb${last.l.brand ? ` · ${last.l.brand}` : ""} (sugestão preenchida, pode editar)` : "");
+                  setLf(prev => ({
+                    ...prev, itemId: v,
+                    numPkgs: prev.itemId === v ? prev.numPkgs : "",
+                    pkgQty: prev.itemId === v ? prev.pkgQty : "",
+                    pricePerPkg: prev.pricePerPkg || (last ? String(last.l.pricePerPkg) : ""),
+                    discount: prev.itemId === v ? prev.discount : "0",
+                    brand: prev.brand || last?.l.brand || "",
+                  }));
+                }}
                 items={items} onCreateMissing={openNewProductFromSearch} required autoFocus
               />
+              {lastPurchaseHint && <p className="text-[11px] text-teal-500">{lastPurchaseHint}</p>}
               {lineItem && (
                 <>
                   <div className={`flex gap-2 items-start px-3 py-2.5 rounded-xl text-xs ${isBulk ? "bg-teal-500/10 text-teal-400" : "bg-amber-500/10 text-amber-400"}`}>
                     <span className="flex-shrink-0 mt-0.5"><Icon name={isBulk ? "scale" : "box"} size={13} /></span>
-                    <span>{isBulk ? `Granel — informe embalagens, ${du} por emb. e preço/emb.` : `Emb. fixa de ${fmtN(lineItem.pkgSize || 0, 0)} ${lineItem.pkgUnit} — informe qtd. e preço`}</span>
+                    <span>{isBulk ? `Granel — informe embalagens, ${du} por emb. e preço/emb.` : `Emb. fixa de ${fmtPkgSize(lineItem.pkgSize, lineItem.pkgUnit)} — informe qtd. e preço`}</span>
                   </div>
                   <Inp inputRef={numPkgsRef} label="Nº de embalagens" type="number" value={lf.numPkgs} onChange={v => setLf({ ...lf, numPkgs: v })} placeholder="Ex: 2" min="0.001" step="1" required
                     onEnter={() => { if (isBulk && pkgQtyRef.current) pkgQtyRef.current.focus(); else if (priceRef.current) priceRef.current.focus(); }} />
@@ -708,9 +795,10 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
                   <p className="hidden md:block text-[10px] text-slate-500 text-center">↑ ↓ selecionam · Enter avança/confirma e abre o próximo item · Esc fecha</p>
                 </>
               )}
+              {lineError && <div className="px-3 py-2.5 rounded-xl text-xs bg-red-500/10 text-red-400">{lineError}</div>}
               <div className="flex gap-3 pt-1">
                 <Btn onClick={() => setLineModal(false)} variant="secondary" className="flex-1">Cancelar</Btn>
-                <Btn onClick={saveLine} disabled={!lf.itemId || !lf.numPkgs || !lf.pricePerPkg || (isBulk && !lf.pkgQty)} className="flex-1">Confirmar</Btn>
+                <Btn onClick={() => saveLine()} disabled={!lf.itemId} className="flex-1">Confirmar</Btn>
               </div>
             </div>
           </Modal>
@@ -757,9 +845,14 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
                   <Sel label="Unidade interna" value={productForm.pkgUnit} onChange={v => setProductForm({ ...productForm, pkgUnit: v })} options={PKG_UNITS.map(u => ({ value: u, label: u }))} required />
                 </div>
               )}
+              {similarInline.length > 0 && (
+                <div className="px-3 py-2.5 rounded-xl text-xs bg-amber-500/10 text-amber-400">
+                  Já existe produto parecido: {similarInline.map(i => i.name).join(", ")}. Toque em salvar de novo se for outro produto mesmo.
+                </div>
+              )}
               <div className="flex gap-3 pt-1">
                 <Btn onClick={() => setProductModal(false)} variant="secondary" className="flex-1">Cancelar</Btn>
-                <Btn onClick={saveInlineProduct} disabled={!productForm.name.trim() || (productForm.type === "packaged" && !productForm.pkgSize)} className="flex-1">Salvar e selecionar</Btn>
+                <Btn onClick={saveInlineProduct} disabled={!productForm.name.trim() || (productForm.type === "packaged" && !productForm.pkgSize)} className="flex-1">{similarInline.length > 0 && dupConfirmedFor === productForm.name.trim() ? "Salvar mesmo assim" : "Salvar e selecionar"}</Btn>
               </div>
             </div>
           </Modal>

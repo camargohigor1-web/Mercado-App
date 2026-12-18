@@ -4,12 +4,12 @@ import { useAppContext } from "../context/AppContext";
 import { Icon } from "./Icon";
 import { Btn, Inp, Sel, Modal, Card, Badge, Empty, ConfirmModal } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { uid, fmtN, getScaleOptions, BULK_UNITS, PKG_UNITS, DEFAULT_CATEGORIES } from "../utils";
+import { uid, getScaleOptions, BULK_UNITS, PKG_UNITS, DEFAULT_CATEGORIES, matchesSearch, fmtPkgSize, findSimilarItems, effectiveLineQty, effectivePkgQty } from "../utils";
 import type { Item } from "../types";
 
 export function ItemsSection() {
   const { isDark } = useTheme();
-  const { items, setItems, categories, setCategories } = useAppContext();
+  const { items, setItems, categories, setCategories, purchases, setPurchases } = useAppContext();
   const [modal, setModal] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [search, setSearch] = useState("");
@@ -18,6 +18,7 @@ export function ItemsSection() {
   const [editCat, setEditCat] = useState<string | null>(null);
   const [editCatName, setEditCatName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [dupConfirmedFor, setDupConfirmedFor] = useState("");
   const [filterCat, setFilterCat] = useState("");
   const [form, setForm] = useState({
     name: "", type: "bulk", unit: "kg", displayUnit: "kg",
@@ -46,9 +47,15 @@ export function ItemsSection() {
     setModal(true);
   }
 
+  const similarItems = findSimilarItems(form.name, items, editing || undefined);
+  const editingItem = editing ? items.find(i => i.id === editing) : undefined;
+  const typeChanged = Boolean(editingItem && editingItem.type !== form.type);
+  const affectedLines = editing ? purchases.reduce((n, p) => n + p.lines.filter(l => l.itemId === editing).length, 0) : 0;
+
   function saveItem() {
     if (!form.name.trim()) return;
-    if (form.type === "packaged" && !form.pkgSize) return;
+    if (form.type === "packaged" && (!form.pkgSize || parseFloat(form.pkgSize) <= 0)) return;
+    if (similarItems.length > 0 && dupConfirmedFor !== form.name.trim()) { setDupConfirmedFor(form.name.trim()); return; }
     const scaleOptions = getScaleOptions(form.unit);
     const validDisplayUnit = scaleOptions.some(o => o.unit === form.displayUnit) ? form.displayUnit : form.unit;
     const data: Partial<Item> = {
@@ -60,7 +67,26 @@ export function ItemsSection() {
       alertDays: parseInt(form.alertDays) >= 0 ? parseInt(form.alertDays) : 15,
     };
     if (editing) {
-      setItems(items.map(i => i.id === editing ? { ...i, ...data } : i));
+      const updated = { ...items.find(i => i.id === editing)!, ...data } as Item;
+      setItems(items.map(i => i.id === editing ? updated : i));
+      if (typeChanged) {
+        // Migração das linhas antigas: preenche pkgQty/totalQty a partir do
+        // que já existia, sem mudar preço nem total da compra.
+        setPurchases(purchases.map(p => ({
+          ...p,
+          lines: p.lines.map(l => {
+            if (l.itemId !== editing) return l;
+            const pkgQty = effectivePkgQty(l, updated);
+            const totalQty = effectiveLineQty(l, updated);
+            const after = l.pricePerPkgAfterDiscount ?? l.pricePerPkg;
+            return {
+              ...l, pkgQty, totalQty,
+              pricePerUnit: pkgQty > 0 ? after / pkgQty : l.pricePerUnit,
+              pricePerInternal: pkgQty > 0 ? after / pkgQty : l.pricePerInternal,
+            };
+          }),
+        })));
+      }
     } else {
       setItems([...items, { id: uid(), ...data } as Item]);
     }
@@ -88,7 +114,7 @@ export function ItemsSection() {
   }
 
   const filtered = items
-    .filter(i => i.name.toLowerCase().includes(search.toLowerCase()))
+    .filter(i => matchesSearch(search, i.name, i.category))
     .filter(i => !filterCat || i.category === filterCat);
 
   const grouped: Record<string, Item[]> = {};
@@ -163,7 +189,7 @@ export function ItemsSection() {
                             {it.displayUnit && it.displayUnit !== it.unit && <Badge color="blue">exibe: {it.displayUnit}</Badge>}
                           </>
                         ) : (
-                          <Badge>{fmtN(it.pkgSize || 0, 0)} {it.pkgUnit}/emb</Badge>
+                          <Badge>{fmtPkgSize(it.pkgSize, it.pkgUnit)}/emb</Badge>
                         )}
                         {it.alertDays === 0 ? (
                           <Badge color="slate">sem alerta</Badge>
@@ -233,9 +259,19 @@ export function ItemsSection() {
             )}
             <Inp label="Alerta de estoque (dias)" type="number" value={form.alertDays} onChange={v => setForm({ ...form, alertDays: v })} placeholder="15" min="0" step="1" />
             <p className={`text-[10px] ${isDark ? "text-slate-600" : "text-slate-400"}`}>0 = sem alerta · Padrão: 15 dias</p>
+            {similarItems.length > 0 && (
+              <div className="px-3 py-2.5 rounded-xl text-xs bg-amber-500/10 text-amber-400">
+                Já existe produto parecido: {similarItems.map(i => i.name).join(", ")}. Confira para não duplicar — toque em Salvar de novo se for outro produto mesmo.
+              </div>
+            )}
+            {typeChanged && (
+              <div className="px-3 py-2.5 rounded-xl text-xs bg-blue-500/10 text-blue-400">
+                Troca de tipo: {affectedLines} {affectedLines === 1 ? "linha antiga será convertida" : "linhas antigas serão convertidas"} (quantidade por embalagem e total recalculados a partir do histórico). Preços e totais das compras não mudam.
+              </div>
+            )}
             <div className="flex gap-3 pt-1">
               <Btn onClick={() => setModal(false)} variant="secondary" className="flex-1">Cancelar</Btn>
-              <Btn onClick={saveItem} disabled={!form.name.trim() || (form.type === "packaged" && !form.pkgSize)} className="flex-1">Salvar</Btn>
+              <Btn onClick={saveItem} disabled={!form.name.trim() || (form.type === "packaged" && !form.pkgSize)} className="flex-1">{similarItems.length > 0 && dupConfirmedFor === form.name.trim() ? "Salvar mesmo assim" : "Salvar"}</Btn>
             </div>
           </div>
         </Modal>
