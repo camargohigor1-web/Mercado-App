@@ -103,49 +103,56 @@ const MarketItemCard = memo(function MarketItemCard({
         : isDark  ? "bg-slate-900 border-slate-800"
                   : "bg-white border-slate-200"
     }`}>
-      {/* ── Main row ── */}
-      <div className="flex items-center gap-2.5 px-3 py-3">
-        {inList ? <button onClick={onToggle}
-          className={`w-10 h-10 rounded-full border-2 flex-shrink-0 flex items-center justify-center transition-all active:scale-90 ${
-            isDark ? "border-slate-600 hover:border-teal-400" : "border-slate-300 hover:border-teal-500"
-          } ${done ? "bg-teal-500 border-teal-500" : ""}`}>
-          {done ? <Icon name="check" size={12} /> : <div className={`w-2.5 h-2.5 rounded-full ${isDark ? "bg-slate-700" : "bg-slate-200"}`} />}
-        </button> : <button onClick={onAdd} aria-label={`Adicionar ${item.name} à lista`} className={`w-10 h-10 rounded-full flex-shrink-0 flex items-center justify-center ${isDark ? "bg-teal-500/15 text-teal-400" : "bg-teal-100 text-teal-600"}`}><Icon name="plus" size={14} /></button>}
+      {/* ── Main row: nome e referência com prioridade de largura ── */}
+      <div className="px-3 pt-2.5 pb-2">
+        <div className="flex items-start gap-2.5">
+          {inList ? <button onClick={onToggle} aria-label={done ? `Desmarcar ${item.name}` : `Marcar ${item.name} como comprado`}
+            className={`w-9 h-9 mt-0.5 rounded-full border-2 flex-shrink-0 flex items-center justify-center transition-all active:scale-90 ${
+              isDark ? "border-slate-600 hover:border-teal-400" : "border-slate-300 hover:border-teal-500"
+            } ${done ? "bg-teal-500 border-teal-500" : ""}`}>
+            {done ? <Icon name="check" size={12} /> : <div className={`w-2.5 h-2.5 rounded-full ${isDark ? "bg-slate-700" : "bg-slate-200"}`} />}
+          </button> : <button onClick={onAdd} aria-label={`Adicionar ${item.name} à lista`} className={`w-9 h-9 mt-0.5 rounded-full flex-shrink-0 flex items-center justify-center ${isDark ? "bg-teal-500/15 text-teal-400" : "bg-teal-100 text-teal-600"}`}><Icon name="plus" size={14} /></button>}
 
-        <button onClick={onExpand} className="flex-1 min-w-0 text-left">
-          <p className={`text-sm font-bold truncate ${done ? "line-through text-slate-500" : isDark ? "text-slate-100" : "text-slate-900"}`}>{item.name}</p>
-          <div className="mt-0.5"><PriceReferenceLine item={item} reference={reference} isDark={isDark} /></div>
-        </button>
+          <button onClick={onExpand} className="flex-1 min-w-0 text-left py-0.5">
+            <p className={`text-sm font-bold leading-snug break-words ${done ? "line-through text-slate-500" : isDark ? "text-slate-100" : "text-slate-900"}`}>{item.name}</p>
+            <div className="mt-0.5"><PriceReferenceLine item={item} reference={reference} isDark={isDark} /></div>
+          </button>
 
-        {/* Qty controls */}
-        {inList && <div className="flex items-center gap-1 flex-shrink-0">
-          <button onClick={() => onQtyChange(qty - 1)}
-            className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl font-black transition-colors active:scale-90 ${
-              isDark ? "bg-slate-800 text-slate-500 hover:text-slate-200" : "bg-slate-100 text-slate-400 hover:text-slate-700"
-            }`}>−</button>
-          <input ref={inputRef} type="number" inputMode="decimal" value={localQty}
-            onChange={(e) => setLocalQty(e.target.value)}
-            onBlur={handleQtyBlur}
-            onKeyDown={(e) => { if (e.key === "Enter") inputRef.current?.blur(); }}
-            className={`w-9 text-center text-sm font-black rounded-lg border focus:outline-none focus:border-teal-500 py-1 transition-colors ${
-              isDark ? "bg-slate-800 border-slate-700 text-slate-100" : "bg-slate-100 border-slate-300 text-slate-900"
-            }`} />
-          <button onClick={() => onQtyChange(qty + 1)}
-            className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl font-black transition-colors active:scale-90 ${
-              isDark ? "bg-slate-800 text-slate-500 hover:text-slate-200" : "bg-slate-100 text-slate-400 hover:text-slate-700"
-            }`}>+</button>
-        </div>}
+          <button onClick={onExpand} aria-label={isExpanded ? "Fechar detalhes" : "Abrir detalhes"}
+            className={`w-6 h-9 flex-shrink-0 flex items-center justify-center transition-all ${
+              isDark ? "text-slate-600 hover:text-slate-300" : "text-slate-400 hover:text-slate-600"
+            } ${isExpanded ? "rotate-90" : ""}`}>
+            <Icon name="chevron" size={15} />
+          </button>
+        </div>
 
-        <button onClick={onCompare} title={`Comparar preços de ${item.name}`} aria-label={`Comparar preços de ${item.name}`}
-          className={`w-11 h-11 rounded-xl flex-shrink-0 flex items-center justify-center transition-colors ${isDark ? "text-blue-400 hover:bg-blue-500/10" : "text-blue-600 hover:bg-blue-50"}`}>
-          <Icon name="compare" size={16} />
-        </button>
-        <button onClick={onExpand}
-          className={`w-8 h-10 flex-shrink-0 flex items-center justify-center transition-all ${
-            isDark ? "text-slate-600 hover:text-slate-300" : "text-slate-400 hover:text-slate-600"
-          } ${isExpanded ? "rotate-90" : ""}`}>
-          <Icon name="chevron" size={15} />
-        </button>
+        {/* ── Linha secundária: comparar + quantidade compactos, sem roubar o nome ── */}
+        <div className="flex items-center justify-end gap-2 mt-1.5 pl-[46px]">
+          <button onClick={onCompare} title={`Comparar preços de ${item.name}`} aria-label={`Comparar preços de ${item.name}`}
+            className={`h-8 px-2.5 rounded-full flex items-center gap-1 text-[11px] font-bold transition-colors ${isDark ? "text-blue-400 bg-blue-500/10 hover:bg-blue-500/20" : "text-blue-600 bg-blue-50 hover:bg-blue-100"}`}>
+            <Icon name="compare" size={13} />Comparar
+          </button>
+
+          {inList && <div className={`flex items-center rounded-full border overflow-hidden flex-shrink-0 ${
+            isDark ? "bg-slate-800 border-slate-700" : "bg-slate-100 border-slate-200"
+          }`}>
+            <button onClick={() => onQtyChange(qty - 1)} aria-label={`Diminuir quantidade de ${item.name}`}
+              className={`w-8 h-8 flex items-center justify-center text-base font-black transition-colors active:scale-90 ${
+                isDark ? "text-slate-400 hover:text-slate-100" : "text-slate-500 hover:text-slate-800"
+              }`}>−</button>
+            <input ref={inputRef} type="number" inputMode="decimal" value={localQty} aria-label={`Quantidade de ${item.name}`}
+              onChange={(e) => setLocalQty(e.target.value)}
+              onBlur={handleQtyBlur}
+              onKeyDown={(e) => { if (e.key === "Enter") inputRef.current?.blur(); }}
+              className={`w-8 h-8 text-center text-[13px] font-black bg-transparent focus:outline-none focus:text-teal-500 transition-colors ${
+                isDark ? "text-slate-100" : "text-slate-900"
+              }`} />
+            <button onClick={() => onQtyChange(qty + 1)} aria-label={`Aumentar quantidade de ${item.name}`}
+              className={`w-8 h-8 flex items-center justify-center text-base font-black transition-colors active:scale-90 ${
+                isDark ? "text-slate-400 hover:text-slate-100" : "text-slate-500 hover:text-slate-800"
+              }`}>+</button>
+          </div>}
+        </div>
       </div>
 
       {/* ── Expanded panel ── */}
@@ -262,13 +269,13 @@ const QuickAddItem = memo(function QuickAddItem({
                : "bg-white/80 border-slate-200 hover:border-teal-400 hover:bg-teal-50/50"
       }`}>
       <div className="flex-1 min-w-0">
-        <p className={`text-sm font-medium truncate ${isDark ? "text-slate-200" : "text-slate-700"}`}>{item.name}</p>
+        <p className={`text-sm font-medium leading-snug break-words ${isDark ? "text-slate-200" : "text-slate-700"}`}>{item.name}</p>
         {avgPrice !== null
           ? <p className="text-[10px] text-green-400 mt-0.5">Médio {fmt(avgPrice)}/{item.type === "bulk" ? du : "emb"}</p>
           : <p className={`text-[10px] mt-0.5 ${isDark ? "text-slate-600" : "text-slate-400"}`}>Sem histórico</p>
         }
       </div>
-      <div className={`w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0 ${isDark ? "bg-teal-500/15 text-teal-400" : "bg-teal-100 text-teal-600"}`}>
+      <div className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${isDark ? "bg-teal-500/15 text-teal-400" : "bg-teal-100 text-teal-600"}`}>
         <Icon name="plus" size={14} />
       </div>
     </button>
@@ -299,13 +306,13 @@ const PlanItemCard = memo(function PlanItemCard({
     }`}>
       <div className="flex items-center gap-2 px-3 py-2.5">
         <button type="button" onClick={onExpand} className="flex-1 min-w-0 text-left">
-          <p className={`text-sm font-medium truncate ${isDark ? "text-slate-200" : "text-slate-800"}`}>{item.name}</p>
+          <p className={`text-sm font-medium leading-snug break-words ${isDark ? "text-slate-200" : "text-slate-800"}`}>{item.name}</p>
           {average !== null
             ? <p className="text-[10px] text-green-400 mt-0.5">Médio {fmt(average)}/{unit}</p>
             : <p className={`text-[10px] mt-0.5 ${isDark ? "text-slate-600" : "text-slate-400"}`}>Sem histórico</p>}
         </button>
         <button type="button" onClick={onCompare} title={`Comparar preços de ${item.name}`} aria-label={`Comparar preços de ${item.name}`}
-          className={`w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0 ${isDark ? "bg-blue-500/15 text-blue-400 hover:bg-blue-500/25" : "bg-blue-50 text-blue-600 hover:bg-blue-100"}`}>
+          className={`w-9 h-9 rounded-full flex items-center justify-center flex-shrink-0 ${isDark ? "bg-blue-500/15 text-blue-400 hover:bg-blue-500/25" : "bg-blue-50 text-blue-600 hover:bg-blue-100"}`}>
           <Icon name="compare" size={16} />
         </button>
         <button type="button" onClick={onAdd} title={`Adicionar ${item.name} à lista`} aria-label={`Adicionar ${item.name} à lista`}

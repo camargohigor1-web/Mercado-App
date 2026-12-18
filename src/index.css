@@ -19,6 +19,11 @@ html {
 
 body { overscroll-behavior: none; }
 
+/* Campos numéricos compactos (quantidade): sem setinhas do navegador */
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; appearance: textfield; }
+
 /* ── Animations ──────────────────────────────────────────────────────────────── */
 @keyframes fadeSlideUp {
   from { opacity:0; transform:translateY(12px); }
