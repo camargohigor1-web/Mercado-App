@@ -6,7 +6,8 @@ import { Icon } from "./Icon";
 import { Card, Badge, Empty, StatBox, BarChart, LineChart } from "./ui";
 import type { LineChartPoint } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats, matchesSearch } from "../utils";
+import { PriceReferenceLine, PriceShelfTester } from "./PriceReference";
+import { fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats, matchesSearch, calcPriceReference } from "../utils";
 import type { Item, ItemStats, Purchase } from "../types";
 
 interface HistorySectionProps {
@@ -314,6 +315,13 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
           </div>
         ) : null)}
 
+        {productDetailTab === "prices" && periodStats && (
+          <div className="space-y-2">
+            <PriceReferenceLine item={item} reference={calcPriceReference(item, purchases)} isDark={isDark} />
+            <PriceShelfTester item={item} reference={calcPriceReference(item, purchases)} isDark={isDark} />
+          </div>
+        )}
+
         {productDetailTab === "prices" && visibleEntries.length > 0 && (
           <div className="grid grid-cols-2 gap-2">
             <StatBox label={`Qtd comprada ${periodLabel}`} val={item.type === "bulk" ? `${fmtN(totalQtyInPeriod, 2)} ${du}` : `${fmtN(totalQtyInPeriod, 0)} emb`} color="blue" />
@@ -601,6 +609,7 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1 min-w-0">
                           <p className={`${isDark ? "text-slate-100" : "text-slate-900"} font-bold text-sm truncate`}>{item.name}</p>
+                          <div className="mt-0.5"><PriceReferenceLine item={item} reference={calcPriceReference(item, purchases)} isDark={isDark} /></div>
                           <div className="flex gap-x-2 gap-y-0.5 mt-1 flex-wrap items-center text-[11px] text-slate-500">
                             {habit ? (
                               <span>{fmtN(habit.purchasesPerMonth, 1)}x/mês</span>

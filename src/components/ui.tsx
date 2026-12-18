@@ -3,8 +3,9 @@ import { createPortal } from "react-dom";
 import { ThemeCtx } from "../hooks/useTheme";
 import { useBrowserBackClose } from "../hooks/useBrowserBackClose";
 import { Icon } from "./Icon";
-import type { Item, Market } from "../types";
-import { getScaleOptions, normalizeSearchText, matchesSearch, fmtPkgSize } from "../utils";
+import type { Item, Market, Purchase } from "../types";
+import { getScaleOptions, normalizeSearchText, matchesSearch, fmtPkgSize, calcPriceReference } from "../utils";
+import { PriceReferenceLine } from "./PriceReference";
 
 // ─── Btn ──────────────────────────────────────────────────────────────────────
 interface BtnProps {
@@ -83,10 +84,10 @@ export function Sel({ label, value, onChange, options, placeholder, className = 
 interface ProductSearchProps {
   label?: string; value: string; onChange: (v: string) => void;
   items: Item[]; required?: boolean; onCreateMissing?: (query: string) => void;
-  autoFocus?: boolean;
+  autoFocus?: boolean; purchases?: Purchase[];
 }
 
-export function ProductSearch({ label, value, onChange, items, required, onCreateMissing, autoFocus = false }: ProductSearchProps) {
+export function ProductSearch({ label, value, onChange, items, required, onCreateMissing, autoFocus = false, purchases }: ProductSearchProps) {
   const { isDark } = useContext(ThemeCtx);
   const [query, setQuery] = useState("");
   const [open, setOpen]   = useState(false);
@@ -184,6 +185,7 @@ export function ProductSearch({ label, value, onChange, items, required, onCreat
                   <div className="min-w-0">
                     <p className={`${isDark ? "text-slate-100" : "text-slate-900"} text-sm font-medium truncate`}>{item.name}</p>
                     <p className="text-slate-500 text-[10px]">{item.category} · {item.type === "bulk" ? item.displayUnit || item.unit : `${fmtPkgSize(item.pkgSize, item.pkgUnit)}/emb`}</p>
+                    {purchases && <PriceReferenceLine item={item} reference={calcPriceReference(item, purchases)} isDark={isDark} />}
                   </div>
                 </button>
               ))}

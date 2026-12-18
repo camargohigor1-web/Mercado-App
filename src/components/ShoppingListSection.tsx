@@ -7,8 +7,9 @@ import { Icon } from "./Icon";
 import { Btn, Inp, Modal, Card, Badge, Empty, InfoBox, ConfirmModal, LineChart } from "./ui";
 import { PriceCompareModal } from "./PriceCompareModal";
 import { PriceHistorySummary } from "./PriceHistorySummary";
+import { PriceReferenceLine, PriceShelfTester } from "./PriceReference";
 import type { LineChartPoint } from "./ui";
-import { uid, fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats, matchesSearch, normalizeSearchText, fmtPkgSize } from "../utils";
+import { uid, fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats, matchesSearch, normalizeSearchText, fmtPkgSize, calcPriceReference } from "../utils";
 import type { Item, ShoppingListItem, SavedShoppingList, PurchaseLine, ComparisonOption } from "../types";
 
 
@@ -59,7 +60,7 @@ export function CategoryPills({
 const MarketItemCard = memo(function MarketItemCard({
   itemId, item, stats, qty, done = false, isDark, isExpanded, inList = true,
   onToggle, onRemove, onExpand, onQtyChange, onAdd,
-  recentEntries, priceEvolution, habit, onNavigatePurchase, onCompare,
+  recentEntries, priceEvolution, habit, onNavigatePurchase, onCompare, reference,
 }: {
   itemId: string; item: Item; stats: ReturnType<typeof calcStats>;
   qty: number; done?: boolean; isDark: boolean; isExpanded: boolean; inList?: boolean;
@@ -68,7 +69,7 @@ const MarketItemCard = memo(function MarketItemCard({
   priceEvolution: LineChartPoint[];
   habit: ReturnType<typeof calcPurchaseHabitStats>;
   onNavigatePurchase?: (purchaseId: string, itemId: string) => void;
-  onCompare: () => void;
+  onCompare: () => void; reference: ReturnType<typeof calcPriceReference>;
 }) {
   const du = getDisplayUnit(item);
   const factor = getDisplayFactor(item);
@@ -81,10 +82,6 @@ const MarketItemCard = memo(function MarketItemCard({
     setLocalQty(String(qty));
   }
 
-  const lastPrice = stats ? (item.type === "bulk" ? stats.lastPrice / factor : stats.lastPrice) : null;
-  const avgPrice = stats ? (item.type === "bulk" ? stats.avgPrice / factor : stats.avgPrice) : null;
-  const priceVsAvg = lastPrice !== null && avgPrice !== null && avgPrice > 0
-    ? ((lastPrice - avgPrice) / avgPrice) * 100 : null;
   const habitMonthlyQty = habit && item.type === "packaged" && habit.avgMonthlyInternalQty !== null
     ? `${fmtN(habit.avgMonthlyInternalQty, 0)} ${item.pkgUnit || "un"}`
     : habit ? `${fmtN(habit.avgMonthlyQty * factor, 2)} ${item.type === "bulk" ? du : "emb"}` : null;
@@ -117,27 +114,7 @@ const MarketItemCard = memo(function MarketItemCard({
 
         <button onClick={onExpand} className="flex-1 min-w-0 text-left">
           <p className={`text-sm font-bold truncate ${done ? "line-through text-slate-500" : isDark ? "text-slate-100" : "text-slate-900"}`}>{item.name}</p>
-          <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-            {lastPrice !== null ? (
-              <>
-                <span className="text-[11px] text-blue-400 font-semibold">
-                  {fmt(lastPrice)}/{item.type === "bulk" ? du : "emb"}
-                </span>
-                {item.type === "packaged" && item.pkgSize && <span className="text-[10px] text-slate-500">{fmtPkgSize(item.pkgSize, item.pkgUnit)}/emb.</span>}
-                {priceVsAvg !== null && Math.abs(priceVsAvg) > 2 && (
-                  <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${
-                    priceVsAvg > 0
-                      ? isDark ? "bg-red-500/15 text-red-400" : "bg-red-50 text-red-600"
-                      : isDark ? "bg-teal-500/15 text-teal-400" : "bg-teal-50 text-teal-600"
-                  }`}>
-                    {priceVsAvg > 0 ? "▲" : "▼"}{Math.abs(priceVsAvg).toFixed(0)}% vs média
-                  </span>
-                )}
-              </>
-            ) : (
-              <span className={`text-[10px] ${isDark ? "text-slate-600" : "text-slate-400"}`}>Sem histórico</span>
-            )}
-          </div>
+          <div className="mt-0.5"><PriceReferenceLine item={item} reference={reference} isDark={isDark} /></div>
         </button>
 
         {/* Qty controls */}
@@ -184,6 +161,8 @@ const MarketItemCard = memo(function MarketItemCard({
               Sem histórico de preços ainda
             </p>
           )}
+
+          <PriceShelfTester item={item} reference={reference} isDark={isDark} />
 
           {habit && (
             <div>
@@ -422,6 +401,12 @@ export function ShoppingListSection({
   }, [items, purchases]);
 
   // Read-only: habits remain derived from purchase history and are never persisted here.
+  const referenceCache = useMemo(() => {
+    const cache: Record<string, ReturnType<typeof calcPriceReference>> = {};
+    items.forEach((item) => { cache[item.id] = calcPriceReference(item, purchases); });
+    return cache;
+  }, [items, purchases]);
+
   const habitCache = useMemo(() => {
     const cache: Record<string, ReturnType<typeof calcPurchaseHabitStats>> = {};
     items.forEach((item) => {
@@ -808,12 +793,12 @@ export function ShoppingListSection({
         const visible = entries.filter(e => !filterCatMarket || (e.item!.category || "Sem categoria") === filterCatMarket);
         if (!visible.length) return null;
         const collapsed = visible.every(entry => entry.done) && !expandedDoneCategories[cat];
-        return <section key={cat} className="space-y-2"><button onClick={() => { if (visible.every(entry => entry.done)) setExpandedDoneCategories(prev => ({ ...prev, [cat]: !prev[cat] })); }} className="w-full flex items-center justify-between px-1 py-1 text-left"><span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{cat}</span>{visible.every(entry => entry.done) && <span className="text-[10px] text-slate-500">{visible.length} comprados · {collapsed ? "mostrar" : "recolher"}</span>}</button>{!collapsed && <div className="space-y-2">{visible.map(({itemId,item,stats,qty,done}) => <div key={itemId} className={done ? "opacity-60" : ""}><MarketItemCard itemId={itemId} item={item!} stats={stats} qty={qty} done={done} isDark={isDark} isExpanded={expandedId===itemId} onToggle={()=>toggleDone(itemId)} onRemove={()=>removeItem(itemId)} onExpand={()=>setExpandedId(expandedId===itemId?null:itemId)} onQtyChange={n=>updateQty(itemId,n)} recentEntries={recentEntriesCache[itemId]||[]} priceEvolution={priceEvolutionCache[itemId]||[]} habit={habitCache[itemId]||null} onNavigatePurchase={(onGoToHistoryPurchase||onGoToHistoryPurchaseWithProduct)?handleNavigatePurchase:undefined} onCompare={()=>openCompare(item!)}/></div>)}</div>}</section>;
+        return <section key={cat} className="space-y-2"><button onClick={() => { if (visible.every(entry => entry.done)) setExpandedDoneCategories(prev => ({ ...prev, [cat]: !prev[cat] })); }} className="w-full flex items-center justify-between px-1 py-1 text-left"><span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">{cat}</span>{visible.every(entry => entry.done) && <span className="text-[10px] text-slate-500">{visible.length} comprados · {collapsed ? "mostrar" : "recolher"}</span>}</button>{!collapsed && <div className="space-y-2">{visible.map(({itemId,item,stats,qty,done}) => <div key={itemId} className={done ? "opacity-60" : ""}><MarketItemCard itemId={itemId} item={item!} stats={stats} qty={qty} done={done} isDark={isDark} isExpanded={expandedId===itemId} onToggle={()=>toggleDone(itemId)} onRemove={()=>removeItem(itemId)} onExpand={()=>setExpandedId(expandedId===itemId?null:itemId)} onQtyChange={n=>updateQty(itemId,n)} recentEntries={recentEntriesCache[itemId]||[]} priceEvolution={priceEvolutionCache[itemId]||[]} habit={habitCache[itemId]||null} onNavigatePurchase={(onGoToHistoryPurchase||onGoToHistoryPurchaseWithProduct)?handleNavigatePurchase:undefined} onCompare={()=>openCompare(item!)} reference={referenceCache[itemId] ?? null}/></div>)}</div>}</section>;
       })}
       {Object.entries(availableGroups).map(([cat, entries]) => {
         const visible = entries.filter(i => !filterCatMarket || (i.category || "Sem categoria") === filterCatMarket);
         if (!visible.length) return null;
-        return <section key={cat} className="space-y-2"><p className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">{cat} · para adicionar</p><div className="space-y-2">{visible.map(item => <MarketItemCard key={item.id} itemId={item.id} item={item} stats={statsCache[item.id] ?? null} qty={1} isDark={isDark} isExpanded={expandedId===item.id} inList={false} onToggle={()=>{}} onRemove={()=>{}} onExpand={()=>setExpandedId(expandedId===item.id?null:item.id)} onQtyChange={()=>{}} onAdd={()=>addItem(item.id)} recentEntries={recentEntriesCache[item.id]||[]} priceEvolution={priceEvolutionCache[item.id]||[]} habit={habitCache[item.id]||null} onNavigatePurchase={(onGoToHistoryPurchase||onGoToHistoryPurchaseWithProduct)?handleNavigatePurchase:undefined} onCompare={()=>openCompare(item)}/>)}</div></section>;
+        return <section key={cat} className="space-y-2"><p className="px-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">{cat} · para adicionar</p><div className="space-y-2">{visible.map(item => <MarketItemCard key={item.id} itemId={item.id} item={item} stats={statsCache[item.id] ?? null} qty={1} isDark={isDark} isExpanded={expandedId===item.id} inList={false} onToggle={()=>{}} onRemove={()=>{}} onExpand={()=>setExpandedId(expandedId===item.id?null:item.id)} onQtyChange={()=>{}} onAdd={()=>addItem(item.id)} recentEntries={recentEntriesCache[item.id]||[]} priceEvolution={priceEvolutionCache[item.id]||[]} habit={habitCache[item.id]||null} onNavigatePurchase={(onGoToHistoryPurchase||onGoToHistoryPurchaseWithProduct)?handleNavigatePurchase:undefined} onCompare={()=>openCompare(item)} reference={referenceCache[item.id] ?? null}/>)}</div></section>;
       })}
       {!orderedList.length && !matchedAvailable.length && <Empty icon="search" title={q ? `Nenhum resultado para "${marketSearch}"` : "Nenhum produto cadastrado"} />}
       <ToastContainer toasts={toasts} onDismiss={dismiss} />

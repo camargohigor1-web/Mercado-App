@@ -4,7 +4,8 @@ import { useAppContext } from "../context/AppContext";
 import { Icon } from "./Icon";
 import { Btn, Inp, Sel, Modal, Card, Badge, Empty, ConfirmModal } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { uid, getScaleOptions, BULK_UNITS, PKG_UNITS, DEFAULT_CATEGORIES, matchesSearch, fmtPkgSize, findSimilarItems, effectiveLineQty, effectivePkgQty } from "../utils";
+import { PriceReferenceLine } from "./PriceReference";
+import { uid, getScaleOptions, BULK_UNITS, PKG_UNITS, DEFAULT_CATEGORIES, matchesSearch, fmtPkgSize, findSimilarItems, effectiveLineQty, effectivePkgQty, calcPriceReference } from "../utils";
 import type { Item } from "../types";
 
 export function ItemsSection() {
@@ -181,6 +182,7 @@ export function ItemsSection() {
                     </div>
                     <div className="min-w-0">
                       <p className={`${isDark ? "text-slate-100" : "text-slate-900"} font-semibold text-sm truncate`}>{it.name}</p>
+                      <div className="mt-0.5"><PriceReferenceLine item={it} reference={calcPriceReference(it, purchases)} isDark={isDark} /></div>
                       <div className="flex gap-1.5 mt-0.5 flex-wrap">
                         <Badge color={it.type === "bulk" ? "teal" : "amber"}>{it.type === "bulk" ? "Granel" : "Emb. fixa"}</Badge>
                         {it.type === "bulk" ? (

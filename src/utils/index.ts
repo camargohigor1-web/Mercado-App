@@ -622,3 +622,55 @@ export function calcPurchaseHabitStats(
     months: [...months.values()].sort((a, b) => a.key.localeCompare(b.key)),
   };
 }
+
+// ─── Referência de preço (embalagem + por kg/L + selo vs histórico) ─────────
+// Média ponderada por quantidade: total pago (já com desconto) / qtd. total
+// na unidade base. Menor = menor preço por unidade base de uma linha.
+// Última embalagem = tamanho/preço da compra mais recente.
+export interface PriceReference {
+  baseUnit: string;          // kg, L, un...
+  refSize: number;           // tamanho da embalagem de referência (unidade base)
+  lastPkgPrice: number;      // preço pago na última embalagem
+  lastPerUnit: number;
+  avgPerUnit: number;        // média ponderada por quantidade
+  minPerUnit: number;
+  count: number;
+  lastDate: string;
+}
+export function calcPriceReference(item: Item, purchases: Purchase[]): PriceReference | null {
+  const rows: { date: string; qtyBase: number; paid: number; pkgSize: number; pkgPrice: number }[] = [];
+  purchases.forEach(p => p.lines.forEach(l => {
+    if (l.itemId !== item.id) return;
+    const numPkgs = safeNum(l.numPkgs);
+    const pkgPrice = safeNum(l.pricePerPkgAfterDiscount ?? l.pricePerPkg);
+    if (numPkgs <= 0 || pkgPrice <= 0) return;
+    const pkgSize = item.type === "bulk" ? effectivePkgQty(l, item) : (safeNum(item.pkgSize) > 0 ? safeNum(item.pkgSize) : effectivePkgQty(l, item));
+    const qtyBase = item.type === "bulk" ? effectiveLineQty(l, item) : numPkgs * pkgSize;
+    if (qtyBase <= 0 || pkgSize <= 0) return;
+    rows.push({ date: p.date, qtyBase, paid: pkgPrice * numPkgs, pkgSize, pkgPrice });
+  }));
+  if (!rows.length) return null;
+  rows.sort((a, b) => a.date.localeCompare(b.date));
+  const totalQty = rows.reduce((s, r) => s + r.qtyBase, 0);
+  const totalPaid = rows.reduce((s, r) => s + r.paid, 0);
+  const last = rows[rows.length - 1];
+  return {
+    baseUnit: item.type === "bulk" ? (item.unit || "un") : (item.pkgUnit || "un"),
+    refSize: last.pkgSize,
+    lastPkgPrice: last.pkgPrice,
+    lastPerUnit: last.pkgPrice / last.pkgSize,
+    avgPerUnit: totalPaid / totalQty,
+    minPerUnit: Math.min(...rows.map(r => r.paid / r.qtyBase)),
+    count: rows.length,
+    lastDate: last.date,
+  };
+}
+// Selo: compara um preço por unidade base com média/menor do histórico.
+export function priceVerdict(perUnit: number, ref: PriceReference): { pctVsAvg: number; label: string; good: boolean } | null {
+  if (!(perUnit > 0) || !(ref.avgPerUnit > 0)) return null;
+  const pct = ((perUnit - ref.avgPerUnit) / ref.avgPerUnit) * 100;
+  if (perUnit <= ref.minPerUnit * 1.02) return { pctVsAvg: pct, label: "no seu menor preço", good: true };
+  if (pct <= -2) return { pctVsAvg: pct, label: `${Math.abs(pct).toFixed(0)}% abaixo da sua média`, good: true };
+  if (pct >= 2) return { pctVsAvg: pct, label: `${pct.toFixed(0)}% acima da sua média`, good: false };
+  return { pctVsAvg: pct, label: "na sua média", good: true };
+}

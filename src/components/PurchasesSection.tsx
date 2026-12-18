@@ -745,7 +745,7 @@ export function PurchasesSection({ initialLines, onCreatedFromList, onPurchaseSa
                     brand: prev.brand || last?.l.brand || "",
                   }));
                 }}
-                items={items} onCreateMissing={openNewProductFromSearch} required autoFocus
+                items={items} purchases={purchases} onCreateMissing={openNewProductFromSearch} required autoFocus
               />
               {lastPurchaseHint && <p className="text-[11px] text-teal-500">{lastPurchaseHint}</p>}
               {lineItem && (
