@@ -25,14 +25,17 @@ function habitQuantity(item: Item, qty: number, internalQty: number | null, fact
   return item.type === "bulk" ? `${fmtN(qty * factor, 2)} ${getDisplayUnit(item)}` : `${fmtN(qty, 1)} emb`;
 }
 
-type QuickPeriod = "all" | "month" | "30d" | "3m" | "1y";
+type QuickPeriod = "all" | "30d" | "3m" | "1y" | "custom" | `month:${string}`;
 const QUICK_PERIODS: { id: QuickPeriod; label: string }[] = [
   { id: "all", label: "Tudo" },
-  { id: "month", label: "Mês atual" },
   { id: "30d", label: "Últimos 30 dias" },
   { id: "3m", label: "Últimos 3 meses" },
   { id: "1y", label: "Último ano" },
 ];
+
+function monthLabel(key: string) {
+  return new Date(`${key}-01T12:00:00`).toLocaleDateString("pt-BR", { month: "short", year: "2-digit" }).replace(".", "");
+}
 
 export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPurchaseId, initialHighlightedProductId, onNavigateAway, initialItemId, onOpenCompare }: HistorySectionProps) {
   const { isDark } = useTheme();
@@ -41,7 +44,7 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
   const initialPurchase = initialPurchaseId ? purchases.find(p => p.id === initialPurchaseId) ?? null : null;
   const [search, setSearch] = useState("");
   const [filterCat, setFilterCat] = useState("");
-  const [sortBy, setSortBy] = useState<"freq" | "alpha" | "recent">("freq");
+  const [sortBy, setSortBy] = useState<"freq" | "alpha" | "recent" | "alta">("freq");
   const [selectedItem, setSelectedItem] = useState<{ item: Item; stats: ReturnType<typeof calcStats> } | null>(() => {
     if (!initialItemId) return null;
     const item = items.find(i => i.id === initialItemId) ?? null;
@@ -58,21 +61,27 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
   const [historyDateTo, setHistoryDateTo] = useState("");
   const [productDetailTab, setProductDetailTab] = useState<"habits" | "prices">("prices");
   const [quickPeriod, setQuickPeriod] = useState<QuickPeriod>("all");
+  const [showCustomDates, setShowCustomDates] = useState(false);
 
   function applyQuickPeriod(id: QuickPeriod) {
     setQuickPeriod(id);
     if (id === "all") { setHistoryDateFrom(""); setHistoryDateTo(""); return; }
     const now = new Date();
     const today = now.toISOString().slice(0, 10);
-    if (id === "month") {
-      setHistoryDateFrom(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`);
-      setHistoryDateTo(today);
-      return;
-    }
     const daysAgo = id === "30d" ? 29 : id === "3m" ? 89 : 364;
     const from = new Date(now); from.setDate(now.getDate() - daysAgo);
     setHistoryDateFrom(from.toISOString().slice(0, 10)); setHistoryDateTo(today);
   }
+
+  function applyMonth(key: string) {
+    const [y, m] = key.split("-").map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    setQuickPeriod(`month:${key}`);
+    setHistoryDateFrom(`${key}-01`);
+    setHistoryDateTo(`${key}-${String(lastDay).padStart(2, "0")}`);
+  }
+
+  const purchaseMonths = [...new Set(purchases.map(p => p.date.slice(0, 7)))].sort().reverse();
 
   const closeSelectedItem = useBrowserBackClose(selectedItem !== null, () => {
     setSelectedItem(null);
@@ -136,9 +145,16 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
     groupedByDate[dateKey].push(p);
   });
 
+  const altaPct = (item: Item) => {
+    const ref = calcPriceReference(item, purchasesInRange);
+    if (!ref || ref.count < 2 || !(ref.avgPerUnit > 0)) return -Infinity;
+    return (ref.lastPerUnit / ref.avgPerUnit - 1) * 100;
+  };
+
   const sortItem = (a: typeof withStats[0], b: typeof withStats[0]) => {
     if (sortBy === "alpha") return a.item.name.localeCompare(b.item.name);
     if (sortBy === "recent") return (lastPurchaseDateByItem[b.item.id] || "").localeCompare(lastPurchaseDateByItem[a.item.id] || "");
+    if (sortBy === "alta") return altaPct(b.item) - altaPct(a.item);
     return (b.stats?.count || 0) - (a.stats?.count || 0);
   };
 
@@ -232,6 +248,34 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
     const totalSpentInPeriod = visibleEntries.reduce((sum: number, e: any) => sum + e.total, 0);
     const periodLabel = (historyDateFrom || historyDateTo) ? "no período" : "no histórico";
 
+    // Ritmo: intervalo típico (mediana) entre dias de compra e há quantos dias foi a última.
+    const purchaseDays = [...new Set(visibleEntries.map((e: any) => e.date))].sort();
+    const intervals = purchaseDays.slice(1).map((d, i) =>
+      Math.round((new Date(d + "T12:00:00").getTime() - new Date(purchaseDays[i] + "T12:00:00").getTime()) / 86400000));
+    const typicalInterval = intervals.length
+      ? [...intervals].sort((a, b) => a - b)[Math.floor(intervals.length / 2)]
+      : null;
+    const daysSinceLast = allEntries.length
+      ? Math.max(0, Math.round((new Date(new Date().toISOString().slice(0, 10) + "T12:00:00").getTime() - new Date(allEntries[0].date + "T12:00:00").getTime()) / 86400000))
+      : null;
+    // Cobertura estimada: quantidade da última compra no ritmo médio mensal.
+    const lastEntryQty = allEntries.length
+      ? (item.type === "bulk" ? (allEntries[0].totalQty || 0) : allEntries[0].numPkgs)
+      : 0;
+    const coverageWeeks = periodHabit && periodHabit.avgMonthlyQty > 0 && lastEntryQty > 0
+      ? (lastEntryQty / periodHabit.avgMonthlyQty) * 4.345
+      : null;
+    const coverageLabel = coverageWeeks === null ? null
+      : coverageWeeks < 1 ? `~${Math.max(1, Math.round(coverageWeeks * 7))} dias`
+      : `~${fmtN(coverageWeeks, coverageWeeks < 10 ? 1 : 0)} semanas`;
+    const mostFrequent = (values: (string | undefined)[]) => {
+      const counts = new Map<string, number>();
+      values.forEach(v => { if (v) counts.set(v, (counts.get(v) || 0) + 1); });
+      return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+    };
+    const topBrand = mostFrequent(visibleEntries.map((e: any) => e.brand));
+    const topMarket = mostFrequent(visibleEntries.map((e: any) => e.market));
+
     return (
       <div className="space-y-4">
         <div className="flex items-center gap-3">
@@ -264,11 +308,21 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
           <>
             <div>
               <p className={`text-[10px] font-black uppercase tracking-widest mb-2 ${isDark ? "text-slate-600" : "text-slate-400"}`}>Seus hábitos {periodLabel}</p>
-              <div className="grid grid-cols-3 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 <StatBox label="Média/mês" val={habitQuantity(item, periodHabit.avgMonthlyQty, periodHabit.avgMonthlyInternalQty, factor)} color="teal" />
+                <StatBox label="Gasto/mês" val={fmt(periodHabit.avgMonthlySpent)} color="red" />
                 <StatBox label="Por compra" val={habitQuantity(item, periodHabit.avgQtyPerPurchase, periodHabit.avgInternalQtyPerPurchase, factor)} color="green" />
                 <StatBox label="Frequência" val={`${fmtN(periodHabit.purchasesPerMonth, 1)}x/mês`} color="blue" />
               </div>
+              <Card>
+                <p className="text-[10px] font-black text-slate-600 uppercase tracking-widest mb-2">Ritmo de compra</p>
+                <div className="space-y-1 text-xs text-slate-500">
+                  {typicalInterval !== null && <p>Compra a cada <span className={`font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>~{typicalInterval} dias</span></p>}
+                  {daysSinceLast !== null && <p>Última compra <span className={`font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>{daysSinceLast === 0 ? "hoje" : daysSinceLast === 1 ? "ontem" : `há ${daysSinceLast} dias`}</span></p>}
+                  {coverageLabel && <p>A última compra cobre <span className={`font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>{coverageLabel}</span> no seu ritmo médio</p>}
+                  {(topBrand || topMarket) && <p>Costuma comprar: <span className={`font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>{[topBrand, topMarket].filter(Boolean).join(" · ")}</span></p>}
+                </div>
+              </Card>
             </div>
             {habitMonthlyData.length > 0 && (
               <Card>
@@ -279,7 +333,7 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
             <Card>
               <p className="text-[10px] font-black text-slate-600 uppercase tracking-widest mb-1">Período analisado</p>
               <p className={`text-sm font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>{new Date(`${periodHabit.firstPurchaseDate}T12:00:00`).toLocaleDateString("pt-BR")} até {new Date(`${periodHabit.lastPurchaseDate}T12:00:00`).toLocaleDateString("pt-BR")}</p>
-              <p className="text-xs text-slate-500 mt-1">{periodHabit.purchaseCount} compras · {fmt(periodHabit.avgMonthlySpent)}/mês em média</p>
+              <p className="text-xs text-slate-500 mt-1">{periodHabit.purchaseCount} compras · {fmt(periodHabit.totalSpent)} no total</p>
             </Card>
           </>
         )}
@@ -523,15 +577,56 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
 
       {onOpenCompare && <button onClick={onOpenCompare} className={`w-full py-2.5 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 ${isDark ? "border-slate-800 text-blue-400 hover:bg-slate-900" : "border-slate-200 text-blue-600 hover:bg-blue-50"}`}><Icon name="compare" size={17}/>Comparar preços</button>}
 
-      {/* Filtros rápidos de período */}
-      <div className="flex gap-1.5 flex-wrap">
+      {/* Filtros de período: atalhos, meses com compra e intervalo personalizado */}
+      <div className="flex gap-1.5 overflow-x-auto pb-1 -mx-1 px-1">
         {QUICK_PERIODS.map(opt => (
           <button key={opt.id} onClick={() => applyQuickPeriod(opt.id)}
             className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition-all ${quickPeriod === opt.id ? "bg-teal-500 text-white" : isDark ? "bg-slate-900 text-slate-400 hover:text-slate-200" : "bg-slate-100 text-slate-600 hover:text-slate-800"}`}>
             {opt.label}
           </button>
         ))}
+        {purchaseMonths.map(key => (
+          <button key={key} onClick={() => applyMonth(key)}
+            className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap capitalize transition-all ${quickPeriod === `month:${key}` ? "bg-teal-500 text-white" : isDark ? "bg-slate-900 text-slate-400 hover:text-slate-200" : "bg-slate-100 text-slate-600 hover:text-slate-800"}`}>
+            {monthLabel(key)}
+          </button>
+        ))}
+        <button onClick={() => setShowCustomDates(v => !v)}
+          className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition-all ${quickPeriod === "custom" ? "bg-teal-500 text-white" : isDark ? "bg-slate-900 text-slate-400 hover:text-slate-200" : "bg-slate-100 text-slate-600 hover:text-slate-800"}`}>
+          Datas
+        </button>
       </div>
+
+      {showCustomDates && (
+        <div className="flex items-end gap-2">
+          <label className="flex-1 flex flex-col gap-1">
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">De</span>
+            <input type="date" value={historyDateFrom} onChange={e => { setQuickPeriod("custom"); setHistoryDateFrom(e.target.value); }}
+              className={`${isDark ? "bg-slate-950 border-slate-700 text-slate-100" : "bg-white border-slate-300 text-slate-900"} border rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-teal-500`} />
+          </label>
+          <label className="flex-1 flex flex-col gap-1">
+            <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">Até</span>
+            <input type="date" value={historyDateTo} onChange={e => { setQuickPeriod("custom"); setHistoryDateTo(e.target.value); }}
+              className={`${isDark ? "bg-slate-950 border-slate-700 text-slate-100" : "bg-white border-slate-300 text-slate-900"} border rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-teal-500`} />
+          </label>
+          {(historyDateFrom || historyDateTo) && (
+            <button onClick={() => applyQuickPeriod("all")} className="py-2.5 px-3 rounded-xl text-[11px] font-black text-teal-400 flex items-center gap-1">
+              <Icon name="x" size={11} /> Limpar
+            </button>
+          )}
+        </div>
+      )}
+
+      {(historyDateFrom || historyDateTo) && (
+        <p className="text-[11px] text-slate-500 px-1">
+          <span className={`font-bold capitalize ${isDark ? "text-slate-300" : "text-slate-700"}`}>
+            {quickPeriod.startsWith("month:") ? monthLabel(quickPeriod.slice(6))
+              : QUICK_PERIODS.find(o => o.id === quickPeriod)?.label
+              ?? `${historyDateFrom ? new Date(historyDateFrom + "T12:00:00").toLocaleDateString("pt-BR") : "…"} a ${historyDateTo ? new Date(historyDateTo + "T12:00:00").toLocaleDateString("pt-BR") : "…"}`}
+          </span>
+          {" · "}{purchasesInRange.length} compra{purchasesInRange.length !== 1 ? "s" : ""} · {fmt(purchasesInRange.reduce((sum, p) => sum + p.total, 0))}
+        </p>
+      )}
 
 
 
@@ -553,7 +648,7 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
         return (
           <div className="space-y-2">
             <div className={`flex gap-1.5 p-1 rounded-xl ${isDark ? "bg-slate-900" : "bg-slate-100"}`}>
-              {([{ id: "freq", label: "Frequência" }, { id: "recent", label: "Recentes" }, { id: "alpha", label: "A–Z" }] as { id: "freq"|"recent"|"alpha"; label: string }[]).map(opt => (
+              {([{ id: "freq", label: "Frequência" }, { id: "recent", label: "Recentes" }, { id: "alta", label: "Maior alta" }, { id: "alpha", label: "A–Z" }] as { id: "freq"|"recent"|"alta"|"alpha"; label: string }[]).map(opt => (
                 <button key={opt.id} onClick={() => setSortBy(opt.id)}
                   className={`flex-1 py-1.5 text-[10px] font-black rounded-lg transition-all ${sortBy === opt.id ? "bg-teal-500 text-white" : isDark ? "text-slate-500 hover:text-slate-300" : "text-slate-500 hover:text-slate-700"}`}>
                   {opt.label}
@@ -576,6 +671,22 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
           </div>
         ) : withStats.length === 0 ? (
           <Empty icon="history" title="Nenhum resultado" />
+        ) : sortBy === "alta" ? (
+          <div className="space-y-2">
+            {[...withStats].sort(sortItem).map(({ item, stats }) => {
+              if (!stats) return null;
+              const lastDate = lastPurchaseDateByItem[item.id];
+              return (
+                <Card key={item.id} onClick={() => setSelectedItem({ item, stats })} className={isDark ? "hover:border-slate-600" : "hover:border-slate-300"}>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <p className={`${isDark ? "text-slate-100" : "text-slate-900"} font-bold text-sm truncate`}>{item.name}</p>
+                    <span className="text-slate-600 flex-shrink-0"><Icon name="chevron" size={14} /></span>
+                  </div>
+                  <PriceStatsGrid item={item} reference={calcPriceReference(item, purchasesInRange)} isDark={isDark} lastDate={lastDate} lastMarket={lastMarketByItem[item.id]} />
+                </Card>
+              );
+            })}
+          </div>
         ) : (
           sortedCategoryKeys.map(cat => { const prods = groupedByCategory[cat]; return (
             <div key={cat}>
