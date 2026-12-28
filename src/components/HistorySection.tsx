@@ -34,7 +34,8 @@ const QUICK_PERIODS: { id: QuickPeriod; label: string }[] = [
 ];
 
 function monthLabel(key: string) {
-  return new Date(`${key}-01T12:00:00`).toLocaleDateString("pt-BR", { month: "short", year: "2-digit" }).replace(".", "");
+  const label = new Date(`${key}-01T12:00:00`).toLocaleDateString("pt-BR", { month: "short", year: "2-digit" }).replace(".", "");
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPurchaseId, initialHighlightedProductId, onNavigateAway, initialItemId, onOpenCompare }: HistorySectionProps) {
@@ -145,22 +146,12 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
     groupedByDate[dateKey].push(p);
   });
 
-  // Maior alta: último preço contra a mediana do histórico (robusta a lançamento
-  // com unidade trocada). Acima de 150% é quase certamente erro de unidade, não alta.
+  // Maior alta: mesmo percentual do selo (último contra a média). Acima de 150%
+  // é quase certamente lançamento com unidade trocada, não alta de preço.
   const altaPct = (item: Item) => {
     const ref = calcPriceReference(item, purchasesInRange);
-    if (!ref || ref.count < 2) return -Infinity;
-    const prices: number[] = [];
-    purchasesInRange.forEach(p => p.lines.forEach(l => {
-      if (l.itemId !== item.id) return;
-      const v = item.type === "bulk" ? (l.pricePerUnit || 0) : (l.pricePerPkgAfterDiscount ?? l.pricePerPkg);
-      if (v > 0) prices.push(v);
-    }));
-    if (prices.length < 2) return -Infinity;
-    const sorted = [...prices].sort((a, b) => a - b);
-    const median = sorted[Math.floor(sorted.length / 2)];
-    if (!(median > 0)) return -Infinity;
-    const pct = (ref.lastPerUnit / median - 1) * 100;
+    if (!ref || ref.count < 2 || !(ref.avgPerUnit > 0)) return -Infinity;
+    const pct = (ref.lastPerUnit / ref.avgPerUnit - 1) * 100;
     return pct > 150 ? -Infinity : pct;
   };
 
@@ -600,7 +591,7 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
         ))}
         {purchaseMonths.map(key => (
           <button key={key} onClick={() => applyMonth(key)}
-            className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap capitalize transition-all ${quickPeriod === `month:${key}` ? "bg-teal-500 text-white" : isDark ? "bg-slate-900 text-slate-400 hover:text-slate-200" : "bg-slate-100 text-slate-600 hover:text-slate-800"}`}>
+            className={`px-3 py-1.5 rounded-full text-[11px] font-bold whitespace-nowrap transition-all ${quickPeriod === `month:${key}` ? "bg-teal-500 text-white" : isDark ? "bg-slate-900 text-slate-400 hover:text-slate-200" : "bg-slate-100 text-slate-600 hover:text-slate-800"}`}>
             {monthLabel(key)}
           </button>
         ))}
@@ -632,7 +623,7 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
 
       {(historyDateFrom || historyDateTo) && (
         <p className="text-[11px] text-slate-500 px-1">
-          <span className={`font-bold capitalize ${isDark ? "text-slate-300" : "text-slate-700"}`}>
+          <span className={`font-bold ${isDark ? "text-slate-300" : "text-slate-700"}`}>
             {quickPeriod.startsWith("month:") ? monthLabel(quickPeriod.slice(6))
               : QUICK_PERIODS.find(o => o.id === quickPeriod)?.label
               ?? `${historyDateFrom ? new Date(historyDateFrom + "T12:00:00").toLocaleDateString("pt-BR") : "…"} a ${historyDateTo ? new Date(historyDateTo + "T12:00:00").toLocaleDateString("pt-BR") : "…"}`}
