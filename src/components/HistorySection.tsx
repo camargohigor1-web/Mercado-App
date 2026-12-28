@@ -145,10 +145,23 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
     groupedByDate[dateKey].push(p);
   });
 
+  // Maior alta: último preço contra a mediana do histórico (robusta a lançamento
+  // com unidade trocada). Acima de 150% é quase certamente erro de unidade, não alta.
   const altaPct = (item: Item) => {
     const ref = calcPriceReference(item, purchasesInRange);
-    if (!ref || ref.count < 2 || !(ref.avgPerUnit > 0)) return -Infinity;
-    return (ref.lastPerUnit / ref.avgPerUnit - 1) * 100;
+    if (!ref || ref.count < 2) return -Infinity;
+    const prices: number[] = [];
+    purchasesInRange.forEach(p => p.lines.forEach(l => {
+      if (l.itemId !== item.id) return;
+      const v = item.type === "bulk" ? (l.pricePerUnit || 0) : (l.pricePerPkgAfterDiscount ?? l.pricePerPkg);
+      if (v > 0) prices.push(v);
+    }));
+    if (prices.length < 2) return -Infinity;
+    const sorted = [...prices].sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    if (!(median > 0)) return -Infinity;
+    const pct = (ref.lastPerUnit / median - 1) * 100;
+    return pct > 150 ? -Infinity : pct;
   };
 
   const sortItem = (a: typeof withStats[0], b: typeof withStats[0]) => {
