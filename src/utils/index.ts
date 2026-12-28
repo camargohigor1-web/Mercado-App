@@ -634,6 +634,7 @@ export interface PriceReference {
   lastPerUnit: number;
   avgPerUnit: number;        // média ponderada por quantidade
   minPerUnit: number;
+  maxPerUnit: number;
   count: number;
   lastDate: string;
 }
@@ -661,6 +662,7 @@ export function calcPriceReference(item: Item, purchases: Purchase[]): PriceRefe
     lastPerUnit: last.pkgPrice / last.pkgSize,
     avgPerUnit: totalPaid / totalQty,
     minPerUnit: Math.min(...rows.map(r => r.paid / r.qtyBase)),
+    maxPerUnit: Math.max(...rows.map(r => r.paid / r.qtyBase)),
     count: rows.length,
     lastDate: last.date,
   };

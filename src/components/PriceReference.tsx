@@ -71,3 +71,56 @@ export function PriceShelfTester({ item, reference, isDark }: { item: Item; refe
     </div>
   );
 }
+
+// Grade de leitura rápida para o Histórico: mínimo, médio, máximo e último
+// sempre visíveis, sem abrir o produto. Granel em R$/unidade base (comparável
+// entre embalagens); fixa em R$/embalagem. A última embalagem (tamanho + preço
+// pagos) vai separada na linha de cima, para não misturar as duas leituras.
+export function PriceStatsGrid({ item, reference, isDark, lastDate, lastMarket }: {
+  item: Item; reference: Ref | null; isDark: boolean; lastDate?: string; lastMarket?: string;
+}) {
+  if (!reference) return <span className={`text-[11px] ${isDark ? "text-slate-600" : "text-slate-400"}`}>Sem histórico</span>;
+  const verdict = priceVerdict(reference.lastPerUnit, reference);
+  const size = fmtPkgSize(reference.refSize, reference.baseUnit);
+  const bulk = item.type === "bulk";
+  const mult = bulk ? 1 : reference.refSize;
+  const suffix = bulk ? `/${reference.baseUnit}` : "/emb";
+  const cells = [
+    { label: "Mínimo", value: reference.minPerUnit * mult, cls: "text-teal-500" },
+    { label: "Médio", value: reference.avgPerUnit * mult, cls: isDark ? "text-slate-100" : "text-slate-900" },
+    { label: "Máximo", value: reference.maxPerUnit * mult, cls: "text-red-500" },
+    { label: "Último", value: reference.lastPerUnit * mult, cls: "text-blue-500" },
+  ];
+  const dateLabel = lastDate
+    ? new Date(lastDate + "T12:00:00").toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })
+    : null;
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1.5 flex-wrap">
+        <span className="text-[11px] text-slate-500">
+          Última embalagem: <span className={`font-bold ${isDark ? "text-slate-200" : "text-slate-800"}`}>{size} por {fmt(reference.lastPkgPrice)}</span>
+          {dateLabel && <> · {dateLabel}</>}
+          {lastMarket && <> · {lastMarket}</>}
+        </span>
+        {verdict && reference.count > 1 && (
+          <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-md ${verdict.good
+            ? isDark ? "bg-teal-500/15 text-teal-400" : "bg-teal-50 text-teal-600"
+            : isDark ? "bg-red-500/15 text-red-400" : "bg-red-50 text-red-600"}`}>
+            {verdict.label}
+          </span>
+        )}
+      </div>
+      <div className="grid grid-cols-4 gap-1.5">
+        {cells.map(({ label, value, cls }) => (
+          <div key={label} className={`min-w-0 rounded-lg px-2 py-1.5 ${label === "Último"
+            ? isDark ? "bg-blue-500/10 ring-1 ring-blue-500/30" : "bg-blue-50 ring-1 ring-blue-200"
+            : isDark ? "bg-slate-900" : "bg-slate-50"}`}>
+            <p className="truncate text-[9px] font-black uppercase tracking-wide text-slate-500">{label}</p>
+            <p className={`truncate text-[13px] font-black leading-tight ${cls}`}>{fmt(value)}</p>
+            <p className="text-[9px] text-slate-500">{suffix}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}

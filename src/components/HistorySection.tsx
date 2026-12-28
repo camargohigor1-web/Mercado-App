@@ -6,7 +6,7 @@ import { Icon } from "./Icon";
 import { Card, Badge, Empty, StatBox, BarChart, LineChart } from "./ui";
 import type { LineChartPoint } from "./ui";
 import { CategoryPills } from "./ShoppingListSection";
-import { PriceReferenceLine, PriceShelfTester } from "./PriceReference";
+import { PriceReferenceLine, PriceShelfTester, PriceStatsGrid } from "./PriceReference";
 import { fmt, fmtN, getDisplayFactor, getDisplayUnit, calcStats, calcPurchaseHabitStats, matchesSearch, calcPriceReference } from "../utils";
 import type { Item, ItemStats, Purchase } from "../types";
 
@@ -23,16 +23,6 @@ interface HistorySectionProps {
 function habitQuantity(item: Item, qty: number, internalQty: number | null, factor: number) {
   if (item.type === "packaged" && internalQty !== null) return `${fmtN(internalQty, 0)} ${item.pkgUnit || "un"}`;
   return item.type === "bulk" ? `${fmtN(qty * factor, 2)} ${getDisplayUnit(item)}` : `${fmtN(qty, 1)} emb`;
-}
-
-// Variação percentual entre o último preço registrado e o anterior (positivo = subiu, negativo = caiu).
-function priceTrend(item: Item, stats: ItemStats | null): number | null {
-  if (!stats || stats.entries.length < 2) return null;
-  const get = (e: any) => (item.type === "bulk" ? e.pricePerUnit ?? 0 : e.pricePerPkgAfterDiscount ?? e.pricePerPkg ?? 0);
-  const prev = get(stats.entries[stats.entries.length - 2]);
-  const last = get(stats.entries[stats.entries.length - 1]);
-  if (!prev) return null;
-  return (last - prev) / prev;
 }
 
 type QuickPeriod = "all" | "month" | "30d" | "3m" | "1y";
@@ -117,11 +107,6 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
     if (historyDateTo && p.date > historyDateTo) return false;
     return true;
   }), [purchases, historyDateFrom, historyDateTo]);
-
-  // Hábitos são indicadores somente de leitura, derivados das compras existentes.
-  const habitCache = useMemo(() => Object.fromEntries(items.map(item => [
-    item.id, calcPurchaseHabitStats(item.id, item, purchases),
-  ])), [items, purchases]) as Record<string, ReturnType<typeof calcPurchaseHabitStats>>;
 
   const withStats = items
     .map(item => ({ item, stats: calcStats(item.id, items, purchasesInRange, []) }))
@@ -598,47 +583,14 @@ export function HistorySection({ onGoToNewPurchase, onRepeatPurchase, initialPur
               <div className="space-y-2">
                 {prods.map(({ item, stats }) => {
                   if (!stats) return null;
-                  const factor = getDisplayFactor(item);
-                  const du2 = getDisplayUnit(item);
-                  const habit = habitCache[item.id];
-                  const trend = priceTrend(item, stats);
-                  const lastPriceVal = item.type === "bulk" ? stats.lastPrice / factor : stats.lastPrice;
                   const lastDate = lastPurchaseDateByItem[item.id];
                   return (
                     <Card key={item.id} onClick={() => setSelectedItem({ item, stats })} className={isDark ? "hover:border-slate-600" : "hover:border-slate-300"}>
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1 min-w-0">
-                          <p className={`${isDark ? "text-slate-100" : "text-slate-900"} font-bold text-sm truncate`}>{item.name}</p>
-                          <div className="mt-0.5"><PriceReferenceLine item={item} reference={calcPriceReference(item, purchases)} isDark={isDark} /></div>
-                          <div className="flex gap-x-2 gap-y-0.5 mt-1 flex-wrap items-center text-[11px] text-slate-500">
-                            {habit ? (
-                              <span>{fmtN(habit.purchasesPerMonth, 1)}x/mês</span>
-                            ) : (
-                              <span>{habitQuantity(item, stats.avgMonthly, null, factor)}/mês</span>
-                            )}
-                            <span>·</span>
-                            <span>Mín. {item.type === "bulk" ? `${fmt(stats.minPrice / factor)}/${du2}` : `${fmt(stats.minPrice)}/emb`}</span>
-                            <span>·</span>
-                            <span>Média {item.type === "bulk" ? `${fmt(stats.avgPrice / factor)}/${du2}` : `${fmt(stats.avgPrice)}/emb`}</span>
-                            {lastDate && (
-                              <>
-                                <span>·</span>
-                                <span>Últ. {new Date(lastDate + "T12:00:00").toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}</span>
-                              </>
-                            )}
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-end flex-shrink-0 gap-0.5">
-                          <span className="text-teal-400 font-black text-sm whitespace-nowrap">{fmt(lastPriceVal)}/{item.type === "bulk" ? du2 : "emb"}</span>
-                          {lastDate && <span className="max-w-24 truncate text-[9px] text-slate-500">{new Date(`${lastDate}T12:00:00`).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} · {lastMarketByItem[item.id]}</span>}
-                          {trend !== null && Math.abs(trend) >= 0.005 && (
-                            <span className={`text-[10px] font-bold whitespace-nowrap ${trend > 0 ? "text-red-400" : "text-green-400"}`}>
-                              {trend > 0 ? "▲" : "▼"} {Math.abs(trend * 100).toFixed(0)}%
-                            </span>
-                          )}
-                          <span className="text-slate-600 mt-0.5"><Icon name="chevron" size={14} /></span>
-                        </div>
+                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                        <p className={`${isDark ? "text-slate-100" : "text-slate-900"} font-bold text-sm truncate`}>{item.name}</p>
+                        <span className="text-slate-600 flex-shrink-0"><Icon name="chevron" size={14} /></span>
                       </div>
+                      <PriceStatsGrid item={item} reference={calcPriceReference(item, purchasesInRange)} isDark={isDark} lastDate={lastDate} lastMarket={lastMarketByItem[item.id]} />
                     </Card>
                   );
                 })}
